@@ -35,10 +35,35 @@ pub struct SkinInfo {
 }
 
 pub fn default_skins_root() -> PathBuf {
-    std::env::current_exe()
+    let exe_skins = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("skins")))
-        .unwrap_or_else(|| PathBuf::from("skins"))
+        .and_then(|p| p.parent().map(|d| d.join("skins")));
+    let fallback = dirs::config_dir()
+        .map(|d| d.join("desk-mate").join("skins"))
+        .unwrap_or_else(|| PathBuf::from("skins"));
+    resolve_skins_root(exe_skins.as_deref(), &fallback)
+}
+
+pub fn resolve_skins_root(primary: Option<&Path>, fallback: &Path) -> PathBuf {
+    if let Some(dir) = primary {
+        if is_dir_writable(dir) {
+            return dir.to_path_buf();
+        }
+    }
+    fallback.to_path_buf()
+}
+
+fn is_dir_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".desk_mate_write_probe");
+    if fs::write(&probe, b"").is_ok() {
+        let _ = fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
 }
 
 /// Rejects empty names, path traversal (`..`), and path separators (NFR-02.4).

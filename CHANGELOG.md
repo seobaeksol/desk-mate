@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-14
+
+### Added
+- **Character Size Uniformity**: Automatic content bounding-box normalization (`alpha > 10`) for all `autoFit` skins, area-balanced geometric-mean scaling across wide/tall/square sprites, dashed standard-size guide in the editor preview, and `Auto-trim & match size on save` (enabled by default).
+- **Windows Per-User MSI Installer**: Added WiX 5 installer (`installer/desk-mate.wxs`, `scripts/build-msi.ps1`) installing to `%LOCALAPPDATA%\Programs\Desk Mate\` with Start Menu shortcut and automatic upgrade support — no administrator UAC prompt required.
+- **Writable Skins Fallback**: Automatically falls back to `%APPDATA%\desk-mate\skins\` when the executable directory is read-only.
+- **Desktop Power-User Controls**: Drag and drop `.zip` skin packages directly onto any character window to install & apply, plus `Ctrl + Mouse Wheel` fine-grained resizing anchored at bottom-center.
+- **Skin Editor UX Upgrades**: Welcome/start picker screen (`Create New Skin`, `Import ZIP Skin`, `Edit Existing Skin`), `Required` / `Optional` action badges with completion checkmarks, and smooth canvas zoom (`50%`–`600%`) & pan (`Middle`/`Right`/`Space + Drag`).
+
+### Changed
+- Simplified character size presets to 5 clear steps (`40%`, `65%`, `100%`, `135%`, `180%`).
+- Refined Korean and English menu and editor wording to be shorter, clearer, and more intuitive.
+- Updated GitHub Release workflow to publish both portable ZIP and Windows MSI installer artifacts.
+
 ## [1.0.0] - 2026-12-14
 
 ### Added

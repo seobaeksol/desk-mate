@@ -57,6 +57,15 @@
 
 ---
 
+## 설치 방법
+
+GitHub Releases 페이지에서 원하는 방식을 선택해 내려받는다.
+
+- **Windows 설치 파일 (권장)**: `desk-mate-v1.1.0-x64.msi` — 관리자 권한 팝업 없이 사용자 영역(`%LOCALAPPDATA%\Programs\Desk Mate\`)에 설치되며, 시작 메뉴 바로가기와 새 버전 자동 업그레이드를 지원한다.
+- **포터블 압축 파일**: `desk-mate-v1.1.0-win64.zip` — 원하는 폴더에 압축을 풀고 `desk-mate.exe`를 바로 실행한다.
+
+> **안내**: 코드 서명이 없는 오픈소스 배포 파일이므로 처음 실행 시 Windows SmartScreen 경고가 뜰 수 있다. **추가 정보 → 실행**을 누르면 정상 실행된다.
+
 ## 빠른 시작
 
 1. `desk-mate.exe`를 실행한다(별도 런타임 설치 불필요).
@@ -97,8 +106,11 @@ cargo build --release
 # 내장 자체 검증 실행
 .\target\release\desk-mate.exe --self-test
 
-# 배포용 ZIP 패키지 생성 (dist/desk-mate-v1.0.0-win64.zip)
+# 배포용 ZIP 패키지 생성 (dist/desk-mate-v1.1.0-win64.zip)
 pwsh -File scripts/package.ps1
+
+# Windows MSI 설치 파일 생성 (WiX 5 CLI 필요)
+pwsh -File scripts/build-msi.ps1
 ```
 
 ---

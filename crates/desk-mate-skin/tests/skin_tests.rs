@@ -9,7 +9,7 @@ use zip::ZipWriter;
 
 use desk_mate_skin::{
     discover_skins, export_built_in_template, import_skin_zip, load_built_in, load_skin,
-    parse_skin_json, validate_skin_id, SkinPool,
+    parse_skin_json, resolve_skins_root, validate_skin_id, SkinPool,
 };
 
 #[test]
@@ -213,6 +213,31 @@ fn custom_skin_auto_normalizes_transparent_margins() {
     // Cropped to ~104x104 (100x100 + 2px padding on each side)
     assert!(frame.width <= 110 && frame.height <= 110);
     assert_eq!(loaded.reference_size, (frame.width, frame.height));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn resolve_skins_root_prefers_writable_primary_else_fallback() {
+    let root = std::env::temp_dir().join("desk_mate_skins_root_test");
+    let _ = fs::remove_dir_all(&root);
+    let writable_primary = root.join("primary");
+    let fallback = root.join("fallback");
+
+    // Writable primary wins
+    assert_eq!(
+        resolve_skins_root(Some(&writable_primary), &fallback),
+        writable_primary
+    );
+    assert!(!writable_primary.join(".desk_mate_write_probe").exists());
+
+    // Primary pointing at a regular file cannot become a directory -> falls back cleanly
+    let file_blocker = root.join("not_a_dir");
+    fs::write(&file_blocker, b"x").unwrap();
+    assert_eq!(resolve_skins_root(Some(&file_blocker), &fallback), fallback);
+
+    // No primary -> fallback
+    assert_eq!(resolve_skins_root(None, &fallback), fallback);
 
     let _ = fs::remove_dir_all(&root);
 }
