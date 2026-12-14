@@ -2,8 +2,9 @@ use std::fs;
 
 use desk_mate_core::Mood;
 use desk_mate_editor::{
-    apply_brush, auto_trim_and_align, slice_auto_components, slice_grid, BackgroundRemover,
-    BgRemoveMode, BgRemoveParams, BuiltInBgRemover, EditableFrame, EditorProject,
+    apply_brush, auto_trim_and_align, flood_erase_at, slice_auto_components, slice_grid,
+    BackgroundRemover, BgRemoveMode, BgRemoveParams, BuiltInBgRemover, EditableFrame,
+    EditorProject,
 };
 use desk_mate_skin::load_skin;
 use image::{Rgba, RgbaImage};
@@ -116,4 +117,53 @@ fn atomic_save_roundtrips_with_skin_loader() {
     assert_eq!(loaded.tray_rgba.len(), 32 * 32 * 4);
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn gap_closing_preserves_white_character_with_open_outline() {
+    // 100x100 white background, white square character with black outline (x=25..75, y=25..75)
+    // and a 14px gap at the bottom edge (x=43..57, y=75) simulating open lineart.
+    let mut img = RgbaImage::from_pixel(100, 100, Rgba([255, 255, 255, 255]));
+    for y in 25..=75 {
+        for x in 25..=75 {
+            let on_border = x == 25 || x == 75 || y == 25 || y == 75;
+            let in_gap = y == 75 && (43..=57).contains(&x);
+            if on_border && !in_gap {
+                img.put_pixel(x, y, Rgba([20, 20, 20, 255]));
+            }
+        }
+    }
+
+    let remover = BuiltInBgRemover;
+    let out = remover.remove_background(
+        &img,
+        &BgRemoveParams {
+            mode: BgRemoveMode::OuterFloodFill,
+            close_gap: 10,
+            tolerance: 18.0,
+            feather: 0.0,
+            decontaminate: false,
+            despeckle: 0,
+            ..Default::default()
+        },
+    );
+
+    // Outer background removed cleanly
+    assert_eq!(out.get_pixel(0, 0).0[3], 0);
+    // Pixel right outside the black outline is removed (no thick white halo)
+    assert_eq!(out.get_pixel(50, 24).0[3], 0);
+    // White character body inside the open outline is preserved
+    assert_eq!(out.get_pixel(50, 50).0[3], 255);
+}
+
+#[test]
+fn magic_wand_erases_only_clicked_pocket() {
+    let mut img = RgbaImage::from_pixel(40, 40, Rgba([255, 255, 255, 255]));
+    // Draw a dark divider line at x = 20
+    for y in 0..40 {
+        img.put_pixel(20, y, Rgba([10, 10, 10, 255]));
+    }
+    flood_erase_at(&mut img, 5, 20, 15.0);
+    assert_eq!(img.get_pixel(5, 20).0[3], 0);
+    assert_eq!(img.get_pixel(30, 20).0[3], 255);
 }

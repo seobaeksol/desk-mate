@@ -6,8 +6,8 @@ pub mod spritify;
 pub mod window;
 
 pub use bg_remove::{
-    apply_brush, has_local_ai_model, sample_corner_color, BackgroundRemover, BgRemoveMode,
-    BgRemoveParams, BuiltInBgRemover,
+    apply_brush, flood_erase_at, has_local_ai_model, sample_corner_color, BackgroundRemover,
+    BgRemoveMode, BgRemoveParams, BuiltInBgRemover,
 };
 pub use project::{EditableFrame, EditorError, EditorProject};
 pub use spritify::{

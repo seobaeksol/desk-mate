@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 use desk_mate_core::{tr, CharacterEngine, KeyKind, Locale, Mood, TextKey};
 use desk_mate_render::{render_frame_rgba, RenderParams};
-use desk_mate_skin::{discover_skins, unpremultiply_rgba, LoadedSkin};
-use egui::{Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily, Pos2, Rect, Sense, TextureHandle, TextureOptions, Vec2};
-use image::imageops;
-use image::RgbaImage;
+use desk_mate_skin::{discover_skins, resize_square_rgba, unpremultiply_rgba, LoadedSkin};
+use egui::{
+    Color32, ColorImage, Context, CornerRadius, FontData, FontDefinitions, FontFamily,
+    Key as EguiKey, Modifiers, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
+};
+use image::{imageops, RgbaImage};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -18,11 +20,14 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 use crate::bg_remove::{
-    apply_brush, has_local_ai_model, sample_corner_color, BackgroundRemover, BgRemoveMode,
-    BgRemoveParams, BuiltInBgRemover,
+    apply_brush, flood_erase_at, has_local_ai_model, sample_corner_color, BackgroundRemover,
+    BgRemoveMode, BgRemoveParams, BuiltInBgRemover,
 };
 use crate::project::{EditableFrame, EditorError, EditorProject};
 use crate::spritify::{auto_trim_and_align, decode_input_file, slice_auto_components, slice_grid};
+
+const MAX_UNDO_STEPS: usize = 25;
+const THUMB_SIZE: u32 = 48;
 
 pub enum EditorEvent {
     SkinSaved(String),
@@ -72,14 +77,35 @@ enum SelectedSlot {
 enum CanvasTool {
     None,
     PickColor,
+    MagicWand,
     Erase,
     Restore,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditorToolTab {
+    BgRemove,
+    TouchUp,
+    Spritify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyScope {
+    CurrentFrame,
+    CurrentAction,
+    EntireSkin,
+}
+
+#[derive(Clone)]
+struct HistorySnapshot {
+    project: EditorProject,
+    selected_slot: SelectedSlot,
+    selected_frame: usize,
+}
+
 struct BgJobResult {
-    slot: SelectedSlot,
-    indices: Vec<usize>,
-    images: Vec<RgbaImage>,
+    targets: Vec<(SelectedSlot, usize, RgbaImage)>,
+    is_live_preview: bool,
 }
 
 struct EditorState {
@@ -87,10 +113,15 @@ struct EditorState {
     project: EditorProject,
     selected_slot: SelectedSlot,
     selected_frame: usize,
+    active_tab: EditorToolTab,
     canvas_tool: CanvasTool,
     show_original: bool,
     brush_size: i32,
+    brush_stroke_active: bool,
     bg_params: BgRemoveParams,
+    bg_live_dirty: bool,
+    bg_live_debounce: Option<Instant>,
+    bg_undo_pushed_for_burst: bool,
     local_ai_available: bool,
     grid_rows: u32,
     grid_cols: u32,
@@ -108,12 +139,16 @@ struct EditorState {
     last_tick: Instant,
     canvas_tex: Option<TextureHandle>,
     canvas_tex_dirty: bool,
+    thumb_textures: Vec<TextureHandle>,
+    thumbs_dirty: bool,
     preview_tex: Option<TextureHandle>,
     preview_rgba_buf: Vec<u8>,
     bg_tx: Sender<BgJobResult>,
     bg_rx: Receiver<BgJobResult>,
     processing: bool,
     discovered_skins: Vec<(String, String)>,
+    undo_stack: Vec<HistorySnapshot>,
+    redo_stack: Vec<HistorySnapshot>,
 }
 
 impl EditorState {
@@ -134,10 +169,15 @@ impl EditorState {
             project,
             selected_slot: SelectedSlot::Mood(Mood::Typing),
             selected_frame: 0,
+            active_tab: EditorToolTab::BgRemove,
             canvas_tool: CanvasTool::None,
             show_original: false,
             brush_size: 14,
+            brush_stroke_active: false,
             bg_params: BgRemoveParams::default(),
+            bg_live_dirty: false,
+            bg_live_debounce: None,
+            bg_undo_pushed_for_burst: false,
             local_ai_available: has_local_ai_model(&opts.models_dir),
             grid_rows: 1,
             grid_cols: 4,
@@ -155,12 +195,88 @@ impl EditorState {
             last_tick: now,
             canvas_tex: None,
             canvas_tex_dirty: true,
+            thumb_textures: Vec::new(),
+            thumbs_dirty: true,
             preview_tex: None,
             preview_rgba_buf: vec![0u8; 220 * 220 * 4],
             bg_tx,
             bg_rx,
             processing: false,
             discovered_skins,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        }
+    }
+
+    fn snapshot(&self) -> HistorySnapshot {
+        HistorySnapshot {
+            project: self.project.clone(),
+            selected_slot: self.selected_slot,
+            selected_frame: self.selected_frame,
+        }
+    }
+
+    fn push_undo(&mut self) {
+        let snap = self.snapshot();
+        self.undo_stack.push(snap);
+        if self.undo_stack.len() > MAX_UNDO_STEPS {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    fn undo(&mut self) {
+        let Some(prev) = self.undo_stack.pop() else {
+            return;
+        };
+        let curr = self.snapshot();
+        self.redo_stack.push(curr);
+        self.project = prev.project;
+        self.selected_slot = prev.selected_slot;
+        self.selected_frame = prev.selected_frame;
+        self.mark_all_dirty();
+        self.bg_undo_pushed_for_burst = false;
+        self.status_text = Some(tr(self.locale, TextKey::EditorUndoneStatus).to_string());
+    }
+
+    fn redo(&mut self) {
+        let Some(next) = self.redo_stack.pop() else {
+            return;
+        };
+        let curr = self.snapshot();
+        self.undo_stack.push(curr);
+        self.project = next.project;
+        self.selected_slot = next.selected_slot;
+        self.selected_frame = next.selected_frame;
+        self.mark_all_dirty();
+        self.bg_undo_pushed_for_burst = false;
+        self.status_text = Some(tr(self.locale, TextKey::EditorRedoneStatus).to_string());
+    }
+
+    fn mark_all_dirty(&mut self) {
+        self.canvas_tex_dirty = true;
+        self.thumbs_dirty = true;
+        self.preview_dirty = true;
+    }
+
+    fn schedule_live_bg_preview(&mut self) {
+        if self.selected_frame_ref().is_none() {
+            return;
+        }
+        self.bg_live_dirty = true;
+        self.bg_live_debounce = Some(Instant::now() + Duration::from_millis(120));
+    }
+
+    fn tick_live_bg_preview(&mut self) {
+        if !self.bg_live_dirty || self.processing {
+            return;
+        }
+        if let Some(deadline) = self.bg_live_debounce {
+            if Instant::now() >= deadline {
+                self.bg_live_dirty = false;
+                self.bg_live_debounce = None;
+                self.spawn_bg_remove(ApplyScope::CurrentFrame, true);
+            }
         }
     }
 
@@ -192,102 +308,167 @@ impl EditorState {
         }
     }
 
+    fn clear_current_slot(&mut self) {
+        if self.current_frames().is_empty() {
+            return;
+        }
+        self.push_undo();
+        match self.selected_slot {
+            SelectedSlot::Mood(m) => self.project.mood_frames[m.index()].clear(),
+            SelectedSlot::Tray => self.project.tray_frame = None,
+        }
+        self.selected_frame = 0;
+        self.bg_live_dirty = false;
+        self.mark_all_dirty();
+        self.status_text = Some(tr(self.locale, TextKey::EditorClearedStatus).to_string());
+    }
+
+    fn clear_all_slots(&mut self) {
+        let has_any = self.project.mood_frames.iter().any(|l| !l.is_empty())
+            || self.project.tray_frame.is_some();
+        if !has_any {
+            return;
+        }
+        self.push_undo();
+        for list in &mut self.project.mood_frames {
+            list.clear();
+        }
+        self.project.tray_frame = None;
+        self.selected_frame = 0;
+        self.bg_live_dirty = false;
+        self.mark_all_dirty();
+        self.status_text = Some(tr(self.locale, TextKey::EditorClearedStatus).to_string());
+    }
+
+    fn reset_current_frame(&mut self) {
+        if self.selected_frame_ref().is_none() {
+            return;
+        }
+        self.push_undo();
+        if let Some(f) = self.selected_frame_mut() {
+            f.processed = f.original.clone();
+        }
+        self.bg_live_dirty = false;
+        self.bg_undo_pushed_for_burst = false;
+        self.mark_all_dirty();
+    }
+
     fn import_paths(&mut self, paths: Vec<PathBuf>) {
         let mut sorted = paths;
         sorted.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
 
-        let mut added_any = false;
+        let mut decoded_all = Vec::new();
         let mut suggested_fps: Option<f64> = None;
-
         for path in sorted {
-            let Ok(decoded) = decode_input_file(&path) else {
-                continue;
-            };
-            if decoded.suggested_fps.is_some() {
-                suggested_fps = decoded.suggested_fps;
-            }
-            match self.selected_slot {
-                SelectedSlot::Mood(m) => {
-                    let list = &mut self.project.mood_frames[m.index()];
-                    for img in decoded.frames {
-                        list.push(EditableFrame::from_image(img));
-                        added_any = true;
-                    }
+            if let Ok(decoded) = decode_input_file(&path) {
+                if decoded.suggested_fps.is_some() {
+                    suggested_fps = decoded.suggested_fps;
                 }
-                SelectedSlot::Tray => {
-                    if let Some(first) = decoded.frames.into_iter().next() {
-                        self.project.tray_frame = Some(EditableFrame::from_image(first));
-                        added_any = true;
-                    }
-                }
+                decoded_all.extend(decoded.frames);
             }
         }
-
-        if let (SelectedSlot::Mood(m), Some(fps)) = (self.selected_slot, suggested_fps) {
-            if self.project.config.fps[m.index()].is_none() {
-                self.project.config.fps[m.index()] = Some(fps);
-            }
-        }
-
-        if added_any {
-            self.canvas_tex_dirty = true;
-            self.preview_dirty = true;
-            let len = self.current_frames().len();
-            if self.selected_frame >= len {
-                self.selected_frame = len.saturating_sub(1);
-            }
-        }
-    }
-
-    fn spawn_bg_remove(&mut self, all_frames: bool) {
-        if self.processing {
+        if decoded_all.is_empty() {
             return;
         }
-        let mut indices = Vec::new();
-        let mut originals = Vec::new();
+
+        self.push_undo();
         match self.selected_slot {
             SelectedSlot::Mood(m) => {
-                let list = &self.project.mood_frames[m.index()];
-                if list.is_empty() {
-                    return;
+                let list = &mut self.project.mood_frames[m.index()];
+                for img in decoded_all {
+                    list.push(EditableFrame::from_image(img));
                 }
-                if all_frames {
-                    for (i, f) in list.iter().enumerate() {
-                        indices.push(i);
-                        originals.push(f.original.clone());
+                if let Some(fps) = suggested_fps {
+                    if self.project.config.fps[m.index()].is_none() {
+                        self.project.config.fps[m.index()] = Some(fps);
                     }
-                } else if let Some(f) = list.get(self.selected_frame) {
-                    indices.push(self.selected_frame);
-                    originals.push(f.original.clone());
                 }
             }
             SelectedSlot::Tray => {
-                if let Some(ref f) = self.project.tray_frame {
-                    indices.push(0);
-                    originals.push(f.original.clone());
+                if let Some(first) = decoded_all.into_iter().next() {
+                    self.project.tray_frame = Some(EditableFrame::from_image(first));
                 }
             }
         }
-        if originals.is_empty() {
+
+        self.mark_all_dirty();
+        let len = self.current_frames().len();
+        if self.selected_frame >= len {
+            self.selected_frame = len.saturating_sub(1);
+        }
+    }
+
+    fn spawn_bg_remove(&mut self, scope: ApplyScope, is_live_preview: bool) {
+        if self.processing {
+            return;
+        }
+        let mut work: Vec<(SelectedSlot, usize, RgbaImage)> = Vec::new();
+
+        match scope {
+            ApplyScope::CurrentFrame => match self.selected_slot {
+                SelectedSlot::Mood(m) => {
+                    if let Some(f) = self.project.mood_frames[m.index()].get(self.selected_frame) {
+                        work.push((self.selected_slot, self.selected_frame, f.original.clone()));
+                    }
+                }
+                SelectedSlot::Tray => {
+                    if let Some(ref f) = self.project.tray_frame {
+                        work.push((self.selected_slot, 0, f.original.clone()));
+                    }
+                }
+            },
+            ApplyScope::CurrentAction => match self.selected_slot {
+                SelectedSlot::Mood(m) => {
+                    for (i, f) in self.project.mood_frames[m.index()].iter().enumerate() {
+                        work.push((self.selected_slot, i, f.original.clone()));
+                    }
+                }
+                SelectedSlot::Tray => {
+                    if let Some(ref f) = self.project.tray_frame {
+                        work.push((self.selected_slot, 0, f.original.clone()));
+                    }
+                }
+            },
+            ApplyScope::EntireSkin => {
+                for m in Mood::ALL {
+                    for (i, f) in self.project.mood_frames[m.index()].iter().enumerate() {
+                        work.push((SelectedSlot::Mood(m), i, f.original.clone()));
+                    }
+                }
+                if let Some(ref f) = self.project.tray_frame {
+                    work.push((SelectedSlot::Tray, 0, f.original.clone()));
+                }
+            }
+        }
+
+        if work.is_empty() {
             return;
         }
 
+        if !is_live_preview || !self.bg_undo_pushed_for_burst {
+            self.push_undo();
+            self.bg_undo_pushed_for_burst = is_live_preview;
+        }
+
         let params = self.bg_params.clone();
-        let slot = self.selected_slot;
         let tx = self.bg_tx.clone();
         self.processing = true;
-        self.status_text = Some(tr(self.locale, TextKey::EditorProcessingStatus).to_string());
+        if !is_live_preview {
+            self.status_text = Some(tr(self.locale, TextKey::EditorProcessingStatus).to_string());
+        }
 
         thread::spawn(move || {
             let remover = BuiltInBgRemover;
-            let images: Vec<RgbaImage> = originals
-                .iter()
-                .map(|img| remover.remove_background(img, &params))
+            let targets = work
+                .into_iter()
+                .map(|(slot, idx, orig)| {
+                    let clean = remover.remove_background(&orig, &params);
+                    (slot, idx, clean)
+                })
                 .collect();
             let _ = tx.send(BgJobResult {
-                slot,
-                indices,
-                images,
+                targets,
+                is_live_preview,
             });
         });
     }
@@ -295,26 +476,25 @@ impl EditorState {
     fn poll_bg_jobs(&mut self) {
         while let Ok(res) = self.bg_rx.try_recv() {
             self.processing = false;
-            self.status_text = None;
-            match res.slot {
-                SelectedSlot::Mood(m) => {
-                    let list = &mut self.project.mood_frames[m.index()];
-                    for (idx, img) in res.indices.into_iter().zip(res.images.into_iter()) {
-                        if let Some(f) = list.get_mut(idx) {
+            if !res.is_live_preview {
+                self.status_text = None;
+                self.bg_undo_pushed_for_burst = false;
+            }
+            for (slot, idx, img) in res.targets {
+                match slot {
+                    SelectedSlot::Mood(m) => {
+                        if let Some(f) = self.project.mood_frames[m.index()].get_mut(idx) {
+                            f.processed = img;
+                        }
+                    }
+                    SelectedSlot::Tray => {
+                        if let Some(f) = self.project.tray_frame.as_mut() {
                             f.processed = img;
                         }
                     }
                 }
-                SelectedSlot::Tray => {
-                    if let (Some(f), Some(img)) =
-                        (self.project.tray_frame.as_mut(), res.images.into_iter().next())
-                    {
-                        f.processed = img;
-                    }
-                }
             }
-            self.canvas_tex_dirty = true;
-            self.preview_dirty = true;
+            self.mark_all_dirty();
         }
     }
 
@@ -324,6 +504,38 @@ impl EditorState {
             self.preview_engine.mark_dirty();
             self.preview_dirty = false;
         }
+    }
+
+    fn rebuild_thumbs_if_dirty(&mut self, ctx: &Context) {
+        if !self.thumbs_dirty {
+            return;
+        }
+        self.thumbs_dirty = false;
+        let tex_opt = if self.project.config.pixel_art {
+            TextureOptions::NEAREST
+        } else {
+            TextureOptions::LINEAR
+        };
+        self.thumb_textures = self
+            .current_frames()
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let bytes = resize_square_rgba(&f.processed, THUMB_SIZE, self.project.config.pixel_art);
+                let ci = ColorImage::from_rgba_unmultiplied(
+                    [THUMB_SIZE as usize, THUMB_SIZE as usize],
+                    &bytes,
+                );
+                ctx.load_texture(format!("thumb_{i}"), ci, tex_opt)
+            })
+            .collect();
+    }
+
+    fn active_bg_color(&self) -> [u8; 3] {
+        self.bg_params
+            .target_color
+            .or_else(|| self.selected_frame_ref().map(|f| sample_corner_color(&f.original)))
+            .unwrap_or([255, 255, 255])
     }
 }
 
@@ -340,14 +552,14 @@ impl ApplicationHandler for EditorApp {
         }
         let attrs = WindowAttributes::default()
             .with_title(tr(self.opts.initial_locale, TextKey::EditorWindowTitle))
-            .with_inner_size(LogicalSize::new(1180.0, 760.0))
-            .with_min_inner_size(LogicalSize::new(920.0, 620.0));
+            .with_inner_size(LogicalSize::new(1240.0, 800.0))
+            .with_min_inner_size(LogicalSize::new(960.0, 640.0));
         let Ok(window) = event_loop.create_window(attrs) else {
             event_loop.exit();
             return;
         };
         let window = Arc::new(window);
-        let Ok(gfx) = init_gfx(window, self.opts.initial_locale) else {
+        let Ok(gfx) = init_gfx(window) else {
             event_loop.exit();
             return;
         };
@@ -393,7 +605,7 @@ impl ApplicationHandler for EditorApp {
                     },
                 ..
             } => {
-                if !state.preview_text.is_empty() || gfx.egui_ctx.wants_keyboard_input() {
+                if !state.preview_text.is_empty() && gfx.egui_ctx.wants_keyboard_input() {
                     let now = state.start_instant.elapsed().as_secs_f64();
                     let kind = match logical_key {
                         Key::Named(NamedKey::Enter) => KeyKind::Enter,
@@ -405,6 +617,7 @@ impl ApplicationHandler for EditorApp {
             }
             WindowEvent::RedrawRequested => {
                 state.poll_bg_jobs();
+                state.tick_live_bg_preview();
                 state.rebuild_preview_if_dirty();
                 render_editor_frame(gfx, state, &self.opts);
                 gfx.window.request_redraw();
@@ -420,7 +633,7 @@ impl ApplicationHandler for EditorApp {
     }
 }
 
-fn init_gfx(window: Arc<Window>, _locale: Locale) -> Result<GfxState, EditorError> {
+fn init_gfx(window: Arc<Window>) -> Result<GfxState, EditorError> {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
     let surface = instance
         .create_surface(window.clone())
@@ -466,7 +679,6 @@ fn init_gfx(window: Arc<Window>, _locale: Locale) -> Result<GfxState, EditorErro
 
     let egui_ctx = Context::default();
     install_system_fonts(&egui_ctx);
-    // 300ms hover tooltip delay per PRD FR-07.5
     egui_ctx.style_mut(|s| {
         s.interaction.tooltip_delay = 0.3;
     });
@@ -551,14 +763,18 @@ fn render_editor_frame(gfx: &mut GfxState, state: &mut EditorState, opts: &Edito
         &mut state.preview_rgba_buf,
     );
     let straight_preview = unpremultiply_rgba(&state.preview_rgba_buf);
-    let preview_ci = ColorImage::from_rgba_unmultiplied([pw as usize, ph as usize], &straight_preview);
+    let preview_ci =
+        ColorImage::from_rgba_unmultiplied([pw as usize, ph as usize], &straight_preview);
     if let Some(tex) = state.preview_tex.as_mut() {
         tex.set(preview_ci, TextureOptions::LINEAR);
     } else {
-        state.preview_tex = Some(gfx.egui_ctx.load_texture("preview", preview_ci, TextureOptions::LINEAR));
+        state.preview_tex = Some(
+            gfx.egui_ctx
+                .load_texture("preview", preview_ci, TextureOptions::LINEAR),
+        );
     }
 
-    // Update canvas texture if dirty
+    // Update main canvas texture if dirty
     if state.canvas_tex_dirty {
         state.canvas_tex_dirty = false;
         let tex_opt = if state.project.config.pixel_art {
@@ -581,6 +797,8 @@ fn render_editor_frame(gfx: &mut GfxState, state: &mut EditorState, opts: &Edito
             state.canvas_tex = None;
         }
     }
+
+    state.rebuild_thumbs_if_dirty(&gfx.egui_ctx);
 
     let full_output = gfx.egui_ctx.run(raw_input, |ctx| {
         draw_editor_ui(ctx, state, opts, locale);
@@ -626,9 +844,9 @@ fn render_editor_frame(gfx: &mut GfxState, state: &mut EditorState, opts: &Edito
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.12,
-                            g: 0.12,
-                            b: 0.14,
+                            r: 0.11,
+                            g: 0.11,
+                            b: 0.13,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -649,8 +867,6 @@ fn render_editor_frame(gfx: &mut GfxState, state: &mut EditorState, opts: &Edito
 
     gfx.queue.submit(std::iter::once(encoder.finish()));
     output_frame.present();
-
-    let _ = Duration::from_millis(16);
 }
 
 fn mood_label(locale: Locale, mood: Mood) -> &'static str {
@@ -673,39 +889,59 @@ fn mood_tip(locale: Locale, mood: Mood) -> &'static str {
     }
 }
 
-fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOptions, locale: Locale) {
+fn draw_editor_ui(
+    ctx: &Context,
+    state: &mut EditorState,
+    opts: &EditorLaunchOptions,
+    locale: Locale,
+) {
+    // Keyboard shortcuts: Ctrl+Z (undo), Ctrl+Y / Ctrl+Shift+Z (redo)
+    if !ctx.wants_keyboard_input() {
+        let do_undo = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, EguiKey::Z));
+        let do_redo = ctx.input_mut(|i| {
+            i.consume_key(Modifiers::COMMAND, EguiKey::Y)
+                || i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, EguiKey::Z)
+        });
+        if do_undo {
+            state.undo();
+        } else if do_redo {
+            state.redo();
+        }
+    }
+
     // Top Toolbar
     egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+        ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(tr(locale, TextKey::EditorNewSkin))
                 .on_hover_text(tr(locale, TextKey::TipNewSkin))
                 .clicked()
             {
+                state.push_undo();
                 state.project = EditorProject::default();
                 state.selected_frame = 0;
                 state.last_saved_id = None;
-                state.canvas_tex_dirty = true;
-                state.preview_dirty = true;
+                state.mark_all_dirty();
             }
 
             egui::ComboBox::from_id_salt("load_skin_combo")
                 .selected_text(tr(locale, TextKey::EditorLoadSkin))
                 .show_ui(ui, |ui| {
                     if ui.button(tr(locale, TextKey::DefaultSkinName)).clicked() {
+                        state.push_undo();
                         state.project = EditorProject::load_from_skin(&opts.skins_root, None);
                         state.selected_frame = 0;
-                        state.canvas_tex_dirty = true;
-                        state.preview_dirty = true;
+                        state.mark_all_dirty();
                     }
                     let skins = state.discovered_skins.clone();
                     for (id, display) in skins {
                         if ui.button(&display).clicked() {
+                            state.push_undo();
                             state.project =
                                 EditorProject::load_from_skin(&opts.skins_root, Some(&id));
                             state.selected_frame = 0;
-                            state.canvas_tex_dirty = true;
-                            state.preview_dirty = true;
+                            state.mark_all_dirty();
                         }
                     }
                 })
@@ -713,11 +949,36 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                 .on_hover_text(tr(locale, TextKey::TipLoadSkin));
 
             ui.separator();
+            let can_undo = !state.undo_stack.is_empty();
+            let can_redo = !state.redo_stack.is_empty();
+            if ui
+                .add_enabled(can_undo, egui::Button::new(format!("↩ {}", tr(locale, TextKey::EditorUndo))))
+                .on_hover_text(tr(locale, TextKey::TipUndo))
+                .clicked()
+            {
+                state.undo();
+            }
+            if ui
+                .add_enabled(can_redo, egui::Button::new(format!("↪ {}", tr(locale, TextKey::EditorRedo))))
+                .on_hover_text(tr(locale, TextKey::TipRedo))
+                .clicked()
+            {
+                state.redo();
+            }
+            if ui
+                .button(tr(locale, TextKey::EditorClearAll))
+                .on_hover_text(tr(locale, TextKey::TipClearAll))
+                .clicked()
+            {
+                state.clear_all_slots();
+            }
+
+            ui.separator();
             ui.label(tr(locale, TextKey::EditorSkinName))
                 .on_hover_text(tr(locale, TextKey::TipSkinName));
             let mut name_buf = state.project.config.name.clone().unwrap_or_default();
             if ui
-                .add(egui::TextEdit::singleline(&mut name_buf).desired_width(150.0))
+                .add(egui::TextEdit::singleline(&mut name_buf).desired_width(140.0))
                 .on_hover_text(tr(locale, TextKey::TipSkinName))
                 .changed()
             {
@@ -743,8 +1004,14 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                 (opts.on_event)(EditorEvent::LanguageChanged(next));
             }
 
+            let save_btn = egui::Button::new(
+                egui::RichText::new(tr(locale, TextKey::EditorSaveAndApply))
+                    .strong()
+                    .color(Color32::WHITE),
+            )
+            .fill(Color32::from_rgb(56, 130, 214));
             if ui
-                .button(tr(locale, TextKey::EditorSaveAndApply))
+                .add(save_btn)
                 .on_hover_text(tr(locale, TextKey::TipSaveAndApply))
                 .clicked()
             {
@@ -764,7 +1031,7 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                 }
             }
 
-            if let Some(ref saved) = state.last_saved_id.clone() {
+            if let Some(saved) = state.last_saved_id.clone() {
                 if ui
                     .button(tr(locale, TextKey::EditorApplyToCurrent))
                     .on_hover_text(tr(locale, TextKey::TipApplyToCurrent))
@@ -777,7 +1044,7 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                     .on_hover_text(tr(locale, TextKey::TipAddAsCharacter))
                     .clicked()
                 {
-                    (opts.on_event)(EditorEvent::AddCharacterWithSkin(saved.clone()));
+                    (opts.on_event)(EditorEvent::AddCharacterWithSkin(saved));
                 }
             }
 
@@ -785,19 +1052,20 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                 ui.colored_label(Color32::from_rgb(130, 220, 150), status);
             }
         });
+        ui.add_space(2.0);
     });
 
-    // Left Panel: Action Slots
+    // Left Panel: Step 1 - Pick Action & Add Images
     egui::SidePanel::left("slots_panel")
-        .default_width(175.0)
+        .default_width(195.0)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.heading(tr(locale, TextKey::EditorActionSlots));
+            ui.heading(tr(locale, TextKey::EditorStep1Title));
             ui.separator();
 
             for mood in Mood::ALL {
                 let count = state.project.mood_frames[mood.index()].len();
-                let label = format!("{} ({count})", mood_label(locale, mood));
+                let label = format!("{}  ({count})", mood_label(locale, mood));
                 let selected = state.selected_slot == SelectedSlot::Mood(mood);
                 if ui
                     .selectable_label(selected, label)
@@ -806,13 +1074,14 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                 {
                     state.selected_slot = SelectedSlot::Mood(mood);
                     state.selected_frame = 0;
-                    state.canvas_tex_dirty = true;
+                    state.bg_undo_pushed_for_burst = false;
+                    state.mark_all_dirty();
                 }
             }
 
             ui.separator();
             let tray_count = usize::from(state.project.tray_frame.is_some());
-            let tray_label = format!("{} ({tray_count})", tr(locale, TextKey::EditorSlotTray));
+            let tray_label = format!("{}  ({tray_count})", tr(locale, TextKey::EditorSlotTray));
             if ui
                 .selectable_label(state.selected_slot == SelectedSlot::Tray, tray_label)
                 .on_hover_text(tr(locale, TextKey::TipSlotTray))
@@ -820,12 +1089,17 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
             {
                 state.selected_slot = SelectedSlot::Tray;
                 state.selected_frame = 0;
-                state.canvas_tex_dirty = true;
+                state.bg_undo_pushed_for_burst = false;
+                state.mark_all_dirty();
             }
 
             ui.add_space(12.0);
+            let add_btn = egui::Button::new(
+                egui::RichText::new(tr(locale, TextKey::EditorAddImagesOrGif)).strong(),
+            )
+            .min_size(Vec2::new(ui.available_width(), 30.0));
             if ui
-                .button(tr(locale, TextKey::EditorAddImagesOrGif))
+                .add(add_btn)
                 .on_hover_text(tr(locale, TextKey::TipAddImagesOrGif))
                 .clicked()
             {
@@ -836,19 +1110,41 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                     state.import_paths(files);
                 }
             }
+
+            ui.add_space(6.0);
+            let has_slot_frames = !state.current_frames().is_empty();
+            if ui
+                .add_enabled(
+                    has_slot_frames,
+                    egui::Button::new(tr(locale, TextKey::EditorClearAction))
+                        .min_size(Vec2::new(ui.available_width(), 24.0)),
+                )
+                .on_hover_text(tr(locale, TextKey::TipClearAction))
+                .clicked()
+            {
+                state.clear_current_slot();
+            }
         });
 
-    // Right Panel: Live Preview + Display Settings
+    // Right Panel: Step 3 - Live Preview & Settings
     egui::SidePanel::right("preview_panel")
         .default_width(265.0)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.heading(tr(locale, TextKey::EditorPreviewSection));
+            ui.heading(tr(locale, TextKey::EditorStep3Title));
+            ui.separator();
             if let Some(tex) = state.preview_tex.as_ref() {
-                ui.centered_and_justified(|ui| {
-                    ui.image((tex.id(), Vec2::new(200.0, 200.0)));
+                ui.vertical_centered(|ui| {
+                    let frame = egui::Frame::NONE
+                        .fill(Color32::from_gray(42))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(4.0);
+                    frame.show(ui, |ui| {
+                        ui.image((tex.id(), Vec2::new(196.0, 196.0)));
+                    });
                 });
             }
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for mood in Mood::ALL {
                     if ui
@@ -868,7 +1164,7 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
             .on_hover_text(tr(locale, TextKey::TipPreviewTypeHere));
 
             ui.separator();
-            ui.heading(tr(locale, TextKey::EditorDisplaySettings));
+            ui.strong(tr(locale, TextKey::EditorDisplaySettings));
 
             if ui
                 .add(
@@ -898,8 +1194,7 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                 .on_hover_text(tr(locale, TextKey::TipCrispPixelArt))
                 .changed()
             {
-                state.preview_dirty = true;
-                state.canvas_tex_dirty = true;
+                state.mark_all_dirty();
             }
             if ui
                 .add(
@@ -939,72 +1234,137 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
             }
         });
 
-    // Bottom Panel: Frame Timeline
+    // Bottom Panel: Real Thumbnail Filmstrip
     egui::TopBottomPanel::bottom("timeline_panel")
-        .default_height(88.0)
+        .default_height(114.0)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.strong(tr(locale, TextKey::EditorFrameList));
                 if let SelectedSlot::Mood(m) = state.selected_slot {
                     let len = state.project.mood_frames[m.index()].len();
                     if len > 0 {
-                        if ui.button(tr(locale, TextKey::EditorMoveLeft)).clicked()
+                        if ui.small_button(tr(locale, TextKey::EditorMoveLeft)).clicked()
                             && state.selected_frame > 0
                         {
+                            state.push_undo();
                             state.project.mood_frames[m.index()]
                                 .swap(state.selected_frame, state.selected_frame - 1);
                             state.selected_frame -= 1;
-                            state.preview_dirty = true;
+                            state.mark_all_dirty();
                         }
-                        if ui.button(tr(locale, TextKey::EditorMoveRight)).clicked()
+                        if ui.small_button(tr(locale, TextKey::EditorMoveRight)).clicked()
                             && state.selected_frame + 1 < len
                         {
+                            state.push_undo();
                             state.project.mood_frames[m.index()]
                                 .swap(state.selected_frame, state.selected_frame + 1);
                             state.selected_frame += 1;
-                            state.preview_dirty = true;
+                            state.mark_all_dirty();
                         }
-                        if ui.button(tr(locale, TextKey::EditorDuplicate)).clicked() {
-                            if let Some(f) =
-                                state.project.mood_frames[m.index()].get(state.selected_frame).cloned()
+                        if ui.small_button(tr(locale, TextKey::EditorDuplicate)).clicked() {
+                            state.push_undo();
+                            if let Some(f) = state.project.mood_frames[m.index()]
+                                .get(state.selected_frame)
+                                .cloned()
                             {
                                 state.project.mood_frames[m.index()]
                                     .insert(state.selected_frame + 1, f);
                                 state.selected_frame += 1;
-                                state.preview_dirty = true;
+                                state.mark_all_dirty();
                             }
                         }
-                        if ui.button(tr(locale, TextKey::EditorFlipHorizontal)).clicked() {
+                        if ui
+                            .small_button(tr(locale, TextKey::EditorFlipHorizontal))
+                            .clicked()
+                        {
+                            state.push_undo();
                             if let Some(f) = state.selected_frame_mut() {
                                 f.original = imageops::flip_horizontal(&f.original);
                                 f.processed = imageops::flip_horizontal(&f.processed);
-                                state.canvas_tex_dirty = true;
-                                state.preview_dirty = true;
+                                state.mark_all_dirty();
                             }
                         }
-                        if ui.button(tr(locale, TextKey::EditorDeleteFrame)).clicked() {
+                        if ui
+                            .small_button(tr(locale, TextKey::EditorDeleteFrame))
+                            .clicked()
+                        {
+                            state.push_undo();
                             state.project.mood_frames[m.index()].remove(state.selected_frame);
                             let new_len = state.project.mood_frames[m.index()].len();
                             if state.selected_frame >= new_len {
                                 state.selected_frame = new_len.saturating_sub(1);
                             }
-                            state.canvas_tex_dirty = true;
-                            state.preview_dirty = true;
+                            state.mark_all_dirty();
                         }
                     }
+
+                    // Copy from another action
+                    egui::ComboBox::from_id_salt("copy_from_combo")
+                        .selected_text(tr(locale, TextKey::EditorCopyFrom))
+                        .show_ui(ui, |ui| {
+                            for src_mood in Mood::ALL {
+                                if src_mood == m {
+                                    continue;
+                                }
+                                let src_len = state.project.mood_frames[src_mood.index()].len();
+                                if src_len == 0 {
+                                    continue;
+                                }
+                                let label = format!("{} ({src_len})", mood_label(locale, src_mood));
+                                if ui.button(label).clicked() {
+                                    state.push_undo();
+                                    let cloned =
+                                        state.project.mood_frames[src_mood.index()].clone();
+                                    state.project.mood_frames[m.index()] = cloned;
+                                    state.selected_frame = 0;
+                                    state.mark_all_dirty();
+                                }
+                            }
+                        });
                 }
             });
 
+            ui.add_space(4.0);
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let count = state.current_frames().len();
+                    let count = state.thumb_textures.len();
                     for i in 0..count {
-                        let label = format!("#{}", i + 1);
-                        if ui
-                            .selectable_label(state.selected_frame == i, label)
-                            .clicked()
-                        {
+                        let is_selected = state.selected_frame == i;
+                        let border_color = if is_selected {
+                            Color32::from_rgb(90, 165, 255)
+                        } else {
+                            Color32::from_gray(72)
+                        };
+                        let bg_color = if is_selected {
+                            Color32::from_rgb(42, 62, 92)
+                        } else {
+                            Color32::from_gray(46)
+                        };
+                        let card = egui::Frame::NONE
+                            .fill(bg_color)
+                            .stroke(Stroke::new(
+                                if is_selected { 2.0_f32 } else { 1.0_f32 },
+                                border_color,
+                            ))
+                            .corner_radius(CornerRadius::same(5))
+                            .inner_margin(3.0);
+                        let resp = card
+                            .show(ui, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.image((
+                                        state.thumb_textures[i].id(),
+                                        Vec2::new(THUMB_SIZE as f32, THUMB_SIZE as f32),
+                                    ));
+                                    ui.label(
+                                        egui::RichText::new(format!("#{}", i + 1)).small(),
+                                    );
+                                });
+                            })
+                            .response
+                            .interact(Sense::click());
+                        if resp.clicked() {
                             state.selected_frame = i;
+                            state.bg_undo_pushed_for_burst = false;
                             state.canvas_tex_dirty = true;
                         }
                     }
@@ -1012,21 +1372,82 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
             });
         });
 
-    // Center Panel: Canvas + Background Removal & Sprite Slicer
+    // Center Panel: Canvas + Tabbed Tool Area
     egui::CentralPanel::default().show(ctx, |ui| {
         if state.selected_frame_ref().is_none() {
             ui.centered_and_justified(|ui| {
-                ui.label(tr(locale, TextKey::EditorNoFramesHint));
+                ui.label(
+                    egui::RichText::new(tr(locale, TextKey::EditorNoFramesHint))
+                        .size(15.0)
+                        .color(Color32::from_gray(190)),
+                );
             });
             return;
         }
 
-        // Canvas area with checkerboard background
-        let avail_h = (ui.available_height() - 190.0).max(160.0);
+        // Canvas header bar (frame info, Before/After, Reset Frame)
+        let (frame_w, frame_h) = state
+            .selected_frame_ref()
+            .map(|f| (f.processed.width(), f.processed.height()))
+            .unwrap_or((0, 0));
+        ui.horizontal(|ui| {
+            let slot_name = match state.selected_slot {
+                SelectedSlot::Mood(m) => mood_label(locale, m),
+                SelectedSlot::Tray => tr(locale, TextKey::EditorSlotTray),
+            };
+            ui.strong(format!(
+                "{slot_name} · #{} ({frame_w}×{frame_h})",
+                state.selected_frame + 1
+            ));
+            ui.separator();
+            if ui
+                .checkbox(
+                    &mut state.show_original,
+                    tr(locale, TextKey::EditorCompareBeforeAfter),
+                )
+                .on_hover_text(tr(locale, TextKey::TipCompareBeforeAfter))
+                .changed()
+            {
+                state.canvas_tex_dirty = true;
+            }
+            if ui
+                .small_button(tr(locale, TextKey::EditorResetFrame))
+                .on_hover_text(tr(locale, TextKey::TipResetFrame))
+                .clicked()
+            {
+                state.reset_current_frame();
+            }
+        });
+
+        // Active tool guidance banner
+        let active_hint = match state.canvas_tool {
+            CanvasTool::PickColor => Some(tr(locale, TextKey::EditorCanvasHintPick)),
+            CanvasTool::MagicWand => Some(tr(locale, TextKey::EditorCanvasHintWand)),
+            CanvasTool::Erase => Some(tr(locale, TextKey::EditorCanvasHintErase)),
+            CanvasTool::Restore => Some(tr(locale, TextKey::EditorCanvasHintRestore)),
+            CanvasTool::None => None,
+        };
+        if let Some(hint) = active_hint {
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(38, 66, 98))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .show(ui, |ui| {
+                    ui.colored_label(Color32::from_rgb(210, 232, 255), hint);
+                });
+        }
+
+        // Checkerboard Canvas
+        let tools_h = 185.0;
+        let avail_h = (ui.available_height() - tools_h).max(180.0);
         let avail_w = ui.available_width();
         let (canvas_rect, response) =
             ui.allocate_exact_size(Vec2::new(avail_w, avail_h), Sense::click_and_drag());
         draw_checkerboard(ui.painter(), canvas_rect);
+
+        if response.drag_stopped() {
+            state.brush_stroke_active = false;
+        }
 
         if let (Some(tex), Some(frame)) = (state.canvas_tex.as_ref(), state.selected_frame_ref()) {
             let iw = frame.processed.width() as f32;
@@ -1043,7 +1464,23 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                 Color32::WHITE,
             );
 
-            // Handle Eyedropper & Manual Brush interactions
+            // Live brush radius cursor preview
+            if matches!(state.canvas_tool, CanvasTool::Erase | CanvasTool::Restore) {
+                if let Some(hover) = response.hover_pos() {
+                    if img_rect.contains(hover) {
+                        let screen_r = (state.brush_size as f32 * fit).max(3.0);
+                        let color = if state.canvas_tool == CanvasTool::Erase {
+                            Color32::from_rgba_unmultiplied(255, 110, 110, 210)
+                        } else {
+                            Color32::from_rgba_unmultiplied(110, 230, 140, 210)
+                        };
+                        ui.painter()
+                            .circle_stroke(hover, screen_r, Stroke::new(1.5_f32, color));
+                    }
+                }
+            }
+
+            // Canvas tool interactions
             if let Some(pointer) = response.interact_pointer_pos() {
                 if img_rect.contains(pointer) {
                     let u = ((pointer.x - img_rect.left()) / img_rect.width()).clamp(0.0, 0.999);
@@ -1057,14 +1494,28 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
                             state.bg_params.target_color = Some([rgb[0], rgb[1], rgb[2]]);
                             state.bg_params.seed_points = vec![(px as u32, py as u32)];
                             state.canvas_tool = CanvasTool::None;
+                            state.schedule_live_bg_preview();
                         }
-                        CanvasTool::Erase | CanvasTool::Restore if response.dragged() || response.clicked() => {
+                        CanvasTool::MagicWand if response.clicked() => {
+                            state.push_undo();
+                            let tol = state.bg_params.tolerance;
+                            if let Some(f) = state.selected_frame_mut() {
+                                flood_erase_at(&mut f.processed, px as u32, py as u32, tol);
+                                state.mark_all_dirty();
+                            }
+                        }
+                        CanvasTool::Erase | CanvasTool::Restore
+                            if response.dragged() || response.clicked() =>
+                        {
+                            if !state.brush_stroke_active {
+                                state.push_undo();
+                                state.brush_stroke_active = true;
+                            }
                             let erase = state.canvas_tool == CanvasTool::Erase;
                             let r = state.brush_size;
                             if let Some(f) = state.selected_frame_mut() {
                                 apply_brush(&mut f.processed, &f.original, px, py, r, erase);
-                                state.canvas_tex_dirty = true;
-                                state.preview_dirty = true;
+                                state.mark_all_dirty();
                             }
                         }
                         _ => {}
@@ -1075,239 +1526,380 @@ fn draw_editor_ui(ctx: &Context, state: &mut EditorState, opts: &EditorLaunchOpt
 
         ui.separator();
 
-        // Background removal & sprite tools in a compact scrollable area
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(tr(locale, TextKey::EditorBgSection));
-                if ui
+        // 3 Clean Tool Tabs
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut state.active_tab,
+                EditorToolTab::BgRemove,
+                tr(locale, TextKey::EditorTabBg),
+            );
+            ui.selectable_value(
+                &mut state.active_tab,
+                EditorToolTab::TouchUp,
+                tr(locale, TextKey::EditorTabTouchup),
+            );
+            ui.selectable_value(
+                &mut state.active_tab,
+                EditorToolTab::Spritify,
+                tr(locale, TextKey::EditorTabSprite),
+            );
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical().show(ui, |ui| match state.active_tab {
+            EditorToolTab::BgRemove => draw_bg_remove_tab(ui, state, locale),
+            EditorToolTab::TouchUp => draw_touchup_tab(ui, state, locale),
+            EditorToolTab::Spritify => draw_spritify_tab(ui, state, locale),
+        });
+    });
+}
+
+fn draw_bg_remove_tab(ui: &mut egui::Ui, state: &mut EditorState, locale: Locale) {
+    let mut changed = false;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr(locale, TextKey::EditorBgMode));
+        changed |= ui
+            .selectable_value(
+                &mut state.bg_params.mode,
+                BgRemoveMode::OuterFloodFill,
+                tr(locale, TextKey::EditorBgModeOuter),
+            )
+            .on_hover_text(tr(locale, TextKey::TipBgModeOuter))
+            .changed();
+        changed |= ui
+            .selectable_value(
+                &mut state.bg_params.mode,
+                BgRemoveMode::AllMatchingColor,
+                tr(locale, TextKey::EditorBgModeAll),
+            )
+            .on_hover_text(tr(locale, TextKey::TipBgModeAll))
+            .changed();
+        let ai_resp = ui
+            .add_enabled(
+                state.local_ai_available,
+                egui::SelectableLabel::new(
+                    state.bg_params.mode == BgRemoveMode::LocalAi,
+                    tr(locale, TextKey::EditorBgModeAi),
+                ),
+            )
+            .on_hover_text(tr(locale, TextKey::TipBgModeAi));
+        if state.local_ai_available && ai_resp.clicked() {
+            state.bg_params.mode = BgRemoveMode::LocalAi;
+            changed = true;
+        }
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        let rgb = state.active_bg_color();
+        ui.label(tr(locale, TextKey::EditorBgColorLabel));
+        let (swatch, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
+        ui.painter().rect_filled(
+            swatch,
+            CornerRadius::same(3),
+            Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+        );
+        ui.painter().rect_stroke(
+            swatch,
+            CornerRadius::same(3),
+            Stroke::new(1.0_f32, Color32::from_gray(180)),
+            egui::StrokeKind::Inside,
+        );
+
+        if ui
+            .selectable_label(
+                state.canvas_tool == CanvasTool::PickColor,
+                tr(locale, TextKey::EditorPickColor),
+            )
+            .on_hover_text(tr(locale, TextKey::TipPickColor))
+            .clicked()
+        {
+            state.canvas_tool = if state.canvas_tool == CanvasTool::PickColor {
+                CanvasTool::None
+            } else {
+                CanvasTool::PickColor
+            };
+        }
+        if ui
+            .button(tr(locale, TextKey::EditorAutoCornerColor))
+            .on_hover_text(tr(locale, TextKey::TipAutoCornerColor))
+            .clicked()
+        {
+            if let Some(f) = state.selected_frame_ref() {
+                state.bg_params.target_color = Some(sample_corner_color(&f.original));
+                state.bg_params.seed_points.clear();
+                changed = true;
+            }
+        }
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut state.bg_params.close_gap, 0..=24)
+                    .text(tr(locale, TextKey::EditorCloseGap)),
+            )
+            .on_hover_text(tr(locale, TextKey::TipCloseGap))
+            .changed();
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut state.bg_params.tolerance, 0.0..=100.0)
+                    .text(tr(locale, TextKey::EditorColorRange)),
+            )
+            .on_hover_text(tr(locale, TextKey::TipColorRange))
+            .changed();
+    });
+
+    egui::CollapsingHeader::new(tr(locale, TextKey::EditorBgAdvanced))
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut state.bg_params.feather, 0.0..=10.0)
+                            .text(tr(locale, TextKey::EditorSoftenEdges)),
+                    )
+                    .on_hover_text(tr(locale, TextKey::TipSoftenEdges))
+                    .changed();
+                changed |= ui
                     .checkbox(
-                        &mut state.show_original,
-                        tr(locale, TextKey::EditorCompareBeforeAfter),
+                        &mut state.bg_params.decontaminate,
+                        tr(locale, TextKey::EditorCleanEdgeHalo),
                     )
-                    .on_hover_text(tr(locale, TextKey::TipCompareBeforeAfter))
-                    .changed()
-                {
-                    state.canvas_tex_dirty = true;
-                }
-            });
-
-            ui.horizontal_wrapped(|ui| {
-                ui.label(tr(locale, TextKey::EditorBgMode));
-                ui.selectable_value(
-                    &mut state.bg_params.mode,
-                    BgRemoveMode::OuterFloodFill,
-                    tr(locale, TextKey::EditorBgModeOuter),
-                )
-                .on_hover_text(tr(locale, TextKey::TipBgModeOuter));
-                ui.selectable_value(
-                    &mut state.bg_params.mode,
-                    BgRemoveMode::AllMatchingColor,
-                    tr(locale, TextKey::EditorBgModeAll),
-                )
-                .on_hover_text(tr(locale, TextKey::TipBgModeAll));
-                ui.add_enabled(
-                    state.local_ai_available,
-                    egui::SelectableLabel::new(
-                        state.bg_params.mode == BgRemoveMode::LocalAi,
-                        tr(locale, TextKey::EditorBgModeAi),
-                    ),
-                )
-                .on_hover_text(tr(locale, TextKey::TipBgModeAi));
-            });
-
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::Slider::new(&mut state.bg_params.tolerance, 0.0..=100.0)
-                        .text(tr(locale, TextKey::EditorColorRange)),
-                )
-                .on_hover_text(tr(locale, TextKey::TipColorRange));
-                ui.add(
-                    egui::Slider::new(&mut state.bg_params.feather, 0.0..=10.0)
-                        .text(tr(locale, TextKey::EditorSoftenEdges)),
-                )
-                .on_hover_text(tr(locale, TextKey::TipSoftenEdges));
-                ui.checkbox(
-                    &mut state.bg_params.decontaminate,
-                    tr(locale, TextKey::EditorCleanEdgeHalo),
-                )
-                .on_hover_text(tr(locale, TextKey::TipCleanEdgeHalo));
-                ui.add(
-                    egui::Slider::new(&mut state.bg_params.despeckle, 0..=50)
-                        .text(tr(locale, TextKey::EditorCleanTinySpecks)),
-                )
-                .on_hover_text(tr(locale, TextKey::TipCleanTinySpecks));
-            });
-
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(
-                        state.canvas_tool == CanvasTool::PickColor,
-                        tr(locale, TextKey::EditorPickColor),
+                    .on_hover_text(tr(locale, TextKey::TipCleanEdgeHalo))
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut state.bg_params.despeckle, 0..=50)
+                            .text(tr(locale, TextKey::EditorCleanTinySpecks)),
                     )
-                    .on_hover_text(tr(locale, TextKey::TipPickColor))
-                    .clicked()
-                {
-                    state.canvas_tool = if state.canvas_tool == CanvasTool::PickColor {
-                        CanvasTool::None
-                    } else {
-                        CanvasTool::PickColor
-                    };
-                }
-                if ui
-                    .button(tr(locale, TextKey::EditorAutoCornerColor))
-                    .on_hover_text(tr(locale, TextKey::TipAutoCornerColor))
-                    .clicked()
-                {
-                    if let Some(f) = state.selected_frame_ref() {
-                        state.bg_params.target_color = Some(sample_corner_color(&f.original));
-                        state.bg_params.seed_points.clear();
-                    }
-                }
-                ui.selectable_value(
-                    &mut state.canvas_tool,
-                    CanvasTool::Erase,
-                    tr(locale, TextKey::EditorToolErase),
-                )
-                .on_hover_text(tr(locale, TextKey::TipBrushErase));
-                ui.selectable_value(
-                    &mut state.canvas_tool,
-                    CanvasTool::Restore,
-                    tr(locale, TextKey::EditorToolRestore),
-                )
-                .on_hover_text(tr(locale, TextKey::TipBrushRestore));
-                if matches!(state.canvas_tool, CanvasTool::Erase | CanvasTool::Restore) {
-                    ui.add(
-                        egui::Slider::new(&mut state.brush_size, 2..=60)
-                            .text(tr(locale, TextKey::EditorBrushSize)),
-                    );
-                }
-
-                if ui
-                    .add_enabled(
-                        !state.processing,
-                        egui::Button::new(tr(locale, TextKey::EditorApplyCurrentFrame)),
-                    )
-                    .on_hover_text(tr(locale, TextKey::TipApplyCurrentFrame))
-                    .clicked()
-                {
-                    state.spawn_bg_remove(false);
-                }
-                if ui
-                    .add_enabled(
-                        !state.processing,
-                        egui::Button::new(tr(locale, TextKey::EditorApplyAllFrames)),
-                    )
-                    .on_hover_text(tr(locale, TextKey::TipApplyAllFrames))
-                    .clicked()
-                {
-                    state.spawn_bg_remove(true);
-                }
-            });
-
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(tr(locale, TextKey::EditorSpriteSection));
-                ui.add(
-                    egui::DragValue::new(&mut state.grid_rows)
-                        .range(1..=32)
-                        .prefix(format!("{}: ", tr(locale, TextKey::EditorGridRows))),
-                );
-                ui.add(
-                    egui::DragValue::new(&mut state.grid_cols)
-                        .range(1..=32)
-                        .prefix(format!("{}: ", tr(locale, TextKey::EditorGridCols))),
-                );
-                if ui
-                    .button(tr(locale, TextKey::EditorSplitByGrid))
-                    .on_hover_text(tr(locale, TextKey::TipSplitByGrid))
-                    .clicked()
-                {
-                    if let Some(f) = state.selected_frame_ref().map(|x| x.processed.clone()) {
-                        let sliced = slice_grid(
-                            &f,
-                            state.grid_rows,
-                            state.grid_cols,
-                            state.grid_margin,
-                            state.grid_spacing,
-                        );
-                        if !sliced.is_empty() {
-                            if let Some(list) = state.current_frames_mut() {
-                                *list = sliced
-                                    .into_iter()
-                                    .map(EditableFrame::from_image)
-                                    .collect();
-                                state.selected_frame = 0;
-                                state.canvas_tex_dirty = true;
-                                state.preview_dirty = true;
-                            }
-                        }
-                    }
-                }
-                if ui
-                    .button(tr(locale, TextKey::EditorAutoSplit))
-                    .on_hover_text(tr(locale, TextKey::TipAutoSplit))
-                    .clicked()
-                {
-                    if let Some(f) = state.selected_frame_ref().map(|x| x.processed.clone()) {
-                        let sliced = slice_auto_components(&f, state.auto_min_area);
-                        if !sliced.is_empty() {
-                            if let Some(list) = state.current_frames_mut() {
-                                *list = sliced
-                                    .into_iter()
-                                    .map(EditableFrame::from_image)
-                                    .collect();
-                                state.selected_frame = 0;
-                                state.canvas_tex_dirty = true;
-                                state.preview_dirty = true;
-                            }
-                        }
-                    }
-                }
-                if ui
-                    .button(tr(locale, TextKey::EditorAutoTrimAlign))
-                    .on_hover_text(tr(locale, TextKey::TipAutoTrimAlign))
-                    .clicked()
-                {
-                    let pixel_art = state.project.config.pixel_art;
-                    let max_dim = state.max_output_dim;
-                    if let Some(list) = state.current_frames_mut() {
-                        let raw: Vec<RgbaImage> =
-                            list.iter().map(|f| f.processed.clone()).collect();
-                        let aligned = auto_trim_and_align(&raw, max_dim, pixel_art);
-                        *list = aligned
-                            .into_iter()
-                            .map(EditableFrame::from_image)
-                            .collect();
-                        state.canvas_tex_dirty = true;
-                        state.preview_dirty = true;
-                    }
-                }
-
-                egui::ComboBox::from_id_salt("max_dim_combo")
-                    .selected_text(match state.max_output_dim {
-                        Some(v) => format!("{v}px"),
-                        None => tr(locale, TextKey::EditorMaxOutputKeep).to_string(),
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut state.max_output_dim, Some(128), "128px");
-                        ui.selectable_value(&mut state.max_output_dim, Some(256), "256px");
-                        ui.selectable_value(&mut state.max_output_dim, Some(512), "512px");
-                        ui.selectable_value(
-                            &mut state.max_output_dim,
-                            None,
-                            tr(locale, TextKey::EditorMaxOutputKeep),
-                        );
-                    })
-                    .response
-                    .on_hover_text(tr(locale, TextKey::TipMaxOutputSize));
+                    .on_hover_text(tr(locale, TextKey::TipCleanTinySpecks))
+                    .changed();
             });
         });
+
+    if changed {
+        state.schedule_live_bg_preview();
+    }
+
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                !state.processing,
+                egui::Button::new(tr(locale, TextKey::EditorApplyCurrentFrame)),
+            )
+            .on_hover_text(tr(locale, TextKey::TipApplyCurrentFrame))
+            .clicked()
+        {
+            state.spawn_bg_remove(ApplyScope::CurrentFrame, false);
+        }
+        if ui
+            .add_enabled(
+                !state.processing,
+                egui::Button::new(tr(locale, TextKey::EditorApplyAllFrames)),
+            )
+            .on_hover_text(tr(locale, TextKey::TipApplyAllFrames))
+            .clicked()
+        {
+            state.spawn_bg_remove(ApplyScope::CurrentAction, false);
+        }
+        if ui
+            .add_enabled(
+                !state.processing,
+                egui::Button::new(tr(locale, TextKey::EditorApplyEntireSkin)),
+            )
+            .on_hover_text(tr(locale, TextKey::TipApplyEntireSkin))
+            .clicked()
+        {
+            state.spawn_bg_remove(ApplyScope::EntireSkin, false);
+        }
+    });
+}
+
+fn draw_touchup_tab(ui: &mut egui::Ui, state: &mut EditorState, locale: Locale) {
+    ui.horizontal_wrapped(|ui| {
+        ui.selectable_value(
+            &mut state.canvas_tool,
+            CanvasTool::None,
+            tr(locale, TextKey::EditorToolNone),
+        );
+        ui.selectable_value(
+            &mut state.canvas_tool,
+            CanvasTool::MagicWand,
+            tr(locale, TextKey::EditorToolMagicWand),
+        )
+        .on_hover_text(tr(locale, TextKey::TipToolMagicWand));
+        ui.selectable_value(
+            &mut state.canvas_tool,
+            CanvasTool::Erase,
+            tr(locale, TextKey::EditorToolErase),
+        )
+        .on_hover_text(tr(locale, TextKey::TipBrushErase));
+        ui.selectable_value(
+            &mut state.canvas_tool,
+            CanvasTool::Restore,
+            tr(locale, TextKey::EditorToolRestore),
+        )
+        .on_hover_text(tr(locale, TextKey::TipBrushRestore));
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        if matches!(state.canvas_tool, CanvasTool::Erase | CanvasTool::Restore) {
+            ui.add(
+                egui::Slider::new(&mut state.brush_size, 2..=60)
+                    .text(tr(locale, TextKey::EditorBrushSize)),
+            );
+        }
+        if state.canvas_tool == CanvasTool::MagicWand {
+            ui.add(
+                egui::Slider::new(&mut state.bg_params.tolerance, 0.0..=100.0)
+                    .text(tr(locale, TextKey::EditorColorRange)),
+            )
+            .on_hover_text(tr(locale, TextKey::TipColorRange));
+        }
+        if ui
+            .button(tr(locale, TextKey::EditorResetFrame))
+            .on_hover_text(tr(locale, TextKey::TipResetFrame))
+            .clicked()
+        {
+            state.reset_current_frame();
+        }
+    });
+}
+
+fn draw_spritify_tab(ui: &mut egui::Ui, state: &mut EditorState, locale: Locale) {
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut state.grid_rows)
+                .range(1..=32)
+                .prefix(format!("{}: ", tr(locale, TextKey::EditorGridRows))),
+        );
+        ui.add(
+            egui::DragValue::new(&mut state.grid_cols)
+                .range(1..=32)
+                .prefix(format!("{}: ", tr(locale, TextKey::EditorGridCols))),
+        );
+        ui.add(
+            egui::DragValue::new(&mut state.grid_margin)
+                .range(0..=128)
+                .prefix(format!("{}: ", tr(locale, TextKey::EditorGridMargin))),
+        );
+        ui.add(
+            egui::DragValue::new(&mut state.grid_spacing)
+                .range(0..=128)
+                .prefix(format!("{}: ", tr(locale, TextKey::EditorGridSpacing))),
+        );
+        if ui
+            .button(tr(locale, TextKey::EditorSplitByGrid))
+            .on_hover_text(tr(locale, TextKey::TipSplitByGrid))
+            .clicked()
+        {
+            if let Some(f) = state.selected_frame_ref().map(|x| x.processed.clone()) {
+                let sliced = slice_grid(
+                    &f,
+                    state.grid_rows,
+                    state.grid_cols,
+                    state.grid_margin,
+                    state.grid_spacing,
+                );
+                if !sliced.is_empty() {
+                    state.push_undo();
+                    if let Some(list) = state.current_frames_mut() {
+                        *list = sliced.into_iter().map(EditableFrame::from_image).collect();
+                        state.selected_frame = 0;
+                        state.mark_all_dirty();
+                    }
+                }
+            }
+        }
+    });
+
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut state.auto_min_area)
+                .range(4..=10000)
+                .prefix(format!("{}: ", tr(locale, TextKey::EditorAutoSplitMinArea))),
+        );
+        if ui
+            .button(tr(locale, TextKey::EditorAutoSplit))
+            .on_hover_text(tr(locale, TextKey::TipAutoSplit))
+            .clicked()
+        {
+            if let Some(f) = state.selected_frame_ref().map(|x| x.processed.clone()) {
+                let sliced = slice_auto_components(&f, state.auto_min_area);
+                if !sliced.is_empty() {
+                    state.push_undo();
+                    if let Some(list) = state.current_frames_mut() {
+                        *list = sliced.into_iter().map(EditableFrame::from_image).collect();
+                        state.selected_frame = 0;
+                        state.mark_all_dirty();
+                    }
+                }
+            }
+        }
+        if ui
+            .button(tr(locale, TextKey::EditorAutoTrimAlign))
+            .on_hover_text(tr(locale, TextKey::TipAutoTrimAlign))
+            .clicked()
+        {
+            let pixel_art = state.project.config.pixel_art;
+            let max_dim = state.max_output_dim;
+            if !state.current_frames().is_empty() {
+                state.push_undo();
+                if let Some(list) = state.current_frames_mut() {
+                    let raw: Vec<RgbaImage> = list.iter().map(|f| f.processed.clone()).collect();
+                    let aligned = auto_trim_and_align(&raw, max_dim, pixel_art);
+                    *list = aligned.into_iter().map(EditableFrame::from_image).collect();
+                    state.mark_all_dirty();
+                }
+            }
+        }
+        if ui
+            .button(tr(locale, TextKey::EditorTrimEntireSkin))
+            .on_hover_text(tr(locale, TextKey::TipTrimEntireSkin))
+            .clicked()
+        {
+            let pixel_art = state.project.config.pixel_art;
+            let max_dim = state.max_output_dim;
+            let has_any = state.project.mood_frames.iter().any(|l| !l.is_empty());
+            if has_any {
+                state.push_undo();
+                for m in Mood::ALL {
+                    let list = &mut state.project.mood_frames[m.index()];
+                    if !list.is_empty() {
+                        let raw: Vec<RgbaImage> = list.iter().map(|f| f.processed.clone()).collect();
+                        let aligned = auto_trim_and_align(&raw, max_dim, pixel_art);
+                        *list = aligned.into_iter().map(EditableFrame::from_image).collect();
+                    }
+                }
+                state.mark_all_dirty();
+            }
+        }
+
+        egui::ComboBox::from_id_salt("max_dim_combo")
+            .selected_text(match state.max_output_dim {
+                Some(v) => format!("{v}px"),
+                None => tr(locale, TextKey::EditorMaxOutputKeep).to_string(),
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut state.max_output_dim, Some(128), "128px");
+                ui.selectable_value(&mut state.max_output_dim, Some(256), "256px");
+                ui.selectable_value(&mut state.max_output_dim, Some(512), "512px");
+                ui.selectable_value(
+                    &mut state.max_output_dim,
+                    None,
+                    tr(locale, TextKey::EditorMaxOutputKeep),
+                );
+            })
+            .response
+            .on_hover_text(tr(locale, TextKey::TipMaxOutputSize));
     });
 }
 
 fn draw_checkerboard(painter: &egui::Painter, rect: Rect) {
     let cell = 14.0;
-    let light = Color32::from_gray(70);
+    let light = Color32::from_gray(72);
     let dark = Color32::from_gray(52);
     painter.rect_filled(rect, 0.0, dark);
     let cols = (rect.width() / cell).ceil() as i32;

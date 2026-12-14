@@ -18,6 +18,9 @@ pub struct BgRemoveParams {
     pub target_color: Option<[u8; 3]>,
     /// Additional starting coordinates for flood-fill mode.
     pub seed_points: Vec<(u32, u32)>,
+    /// Morphological gap-closing radius in pixels (`0..=24`). Seals small gaps in outlines
+    /// so white/light character bodies are not erased when removing outer background.
+    pub close_gap: u32,
     /// Color distance tolerance in range `0.0..=100.0`.
     pub tolerance: f32,
     /// Edge feathering radius in pixels (`0.0..=10.0`).
@@ -34,6 +37,7 @@ impl Default for BgRemoveParams {
             mode: BgRemoveMode::OuterFloodFill,
             target_color: None,
             seed_points: Vec::new(),
+            close_gap: 10,
             tolerance: 18.0,
             feather: 1.0,
             decontaminate: true,
@@ -69,56 +73,33 @@ impl BackgroundRemover for BuiltInBgRemover {
         match params.mode {
             BgRemoveMode::OuterFloodFill | BgRemoveMode::LocalAi => {
                 // LocalAi falls back to outer flood-fill when invoked through the built-in remover.
-                let mut queue = VecDeque::new();
-                let try_seed = |x: u32,
-                                y: u32,
-                                removed: &mut [bool],
-                                queue: &mut VecDeque<(u32, u32)>,
-                                img: &RgbaImage| {
-                    let idx = (y as usize) * (w as usize) + (x as usize);
-                    if !removed[idx] && color_matches(img.get_pixel(x, y).0, target, max_dist_sq) {
-                        removed[idx] = true;
-                        queue.push_back((x, y));
-                    }
-                };
-
-                for x in 0..w {
-                    try_seed(x, 0, &mut removed, &mut queue, &out);
-                    if h > 1 {
-                        try_seed(x, h - 1, &mut removed, &mut queue, &out);
-                    }
-                }
+                let mut barrier = vec![false; total];
                 for y in 0..h {
-                    try_seed(0, y, &mut removed, &mut queue, &out);
-                    if w > 1 {
-                        try_seed(w - 1, y, &mut removed, &mut queue, &out);
-                    }
-                }
-                for &(sx, sy) in &params.seed_points {
-                    if sx < w && sy < h {
-                        try_seed(sx, sy, &mut removed, &mut queue, &out);
+                    for x in 0..w {
+                        let idx = (y as usize) * (w as usize) + (x as usize);
+                        barrier[idx] = !color_matches(out.get_pixel(x, y).0, target, max_dist_sq);
                     }
                 }
 
-                while let Some((x, y)) = queue.pop_front() {
-                    let neighbors = [
-                        (x.wrapping_sub(1), y, x > 0),
-                        (x + 1, y, x + 1 < w),
-                        (x, y.wrapping_sub(1), y > 0),
-                        (x, y + 1, y + 1 < h),
-                    ];
-                    for (nx, ny, ok) in neighbors {
-                        if !ok {
-                            continue;
-                        }
-                        let nidx = (ny as usize) * (w as usize) + (nx as usize);
-                        if removed[nidx] {
-                            continue;
-                        }
-                        if color_matches(out.get_pixel(nx, ny).0, target, max_dist_sq) {
-                            removed[nidx] = true;
-                            queue.push_back((nx, ny));
-                        }
+                let r = params.close_gap.min(24);
+                if r == 0 {
+                    outer_flood_fill_plain(&barrier, w, h, &params.seed_points, &mut removed);
+                } else {
+                    let max_cost = 3 * r;
+                    let safe_outer =
+                        compute_safe_outer(&barrier, w, h, max_cost, &params.seed_points);
+                    if safe_outer.iter().any(|&v| v) {
+                        geodesic_expand_to_outline(
+                            &barrier,
+                            &safe_outer,
+                            w,
+                            h,
+                            max_cost + 2,
+                            &mut removed,
+                        );
+                    } else {
+                        // Tiny image fallback where dilation covered the entire border.
+                        outer_flood_fill_plain(&barrier, w, h, &params.seed_points, &mut removed);
                     }
                 }
             }
@@ -316,6 +297,242 @@ fn apply_despeckle(img: &mut RgbaImage, min_area: u32) {
                 for &(px, py) in &component {
                     img.get_pixel_mut(px, py).0[3] = 0;
                 }
+            }
+        }
+    }
+}
+
+fn outer_flood_fill_plain(
+    barrier: &[bool],
+    w: u32,
+    h: u32,
+    seed_points: &[(u32, u32)],
+    removed: &mut [bool],
+) {
+    let mut queue = VecDeque::new();
+    let try_seed = |x: u32, y: u32, removed: &mut [bool], queue: &mut VecDeque<(u32, u32)>| {
+        let idx = (y as usize) * (w as usize) + (x as usize);
+        if !removed[idx] && !barrier[idx] {
+            removed[idx] = true;
+            queue.push_back((x, y));
+        }
+    };
+
+    for x in 0..w {
+        try_seed(x, 0, removed, &mut queue);
+        if h > 1 {
+            try_seed(x, h - 1, removed, &mut queue);
+        }
+    }
+    for y in 0..h {
+        try_seed(0, y, removed, &mut queue);
+        if w > 1 {
+            try_seed(w - 1, y, removed, &mut queue);
+        }
+    }
+    for &(sx, sy) in seed_points {
+        if sx < w && sy < h {
+            try_seed(sx, sy, removed, &mut queue);
+        }
+    }
+
+    while let Some((x, y)) = queue.pop_front() {
+        let neighbors = [
+            (x.wrapping_sub(1), y, x > 0),
+            (x + 1, y, x + 1 < w),
+            (x, y.wrapping_sub(1), y > 0),
+            (x, y + 1, y + 1 < h),
+        ];
+        for (nx, ny, ok) in neighbors {
+            if !ok {
+                continue;
+            }
+            let nidx = (ny as usize) * (w as usize) + (nx as usize);
+            if !removed[nidx] && !barrier[nidx] {
+                removed[nidx] = true;
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+}
+
+/// Pass A (Chamfer 3-4 distance transform from outline barrier) + Pass B (outer BFS on `!dilated`).
+fn compute_safe_outer(
+    barrier: &[bool],
+    w: u32,
+    h: u32,
+    max_cost: u32,
+    seed_points: &[(u32, u32)],
+) -> Vec<bool> {
+    let wu = w as usize;
+    let hu = h as usize;
+    let total = wu * hu;
+    const INF: u32 = u32::MAX / 4;
+
+    let mut dist = vec![INF; total];
+    for i in 0..total {
+        if barrier[i] {
+            dist[i] = 0;
+        }
+    }
+
+    // Forward pass
+    for y in 0..hu {
+        for x in 0..wu {
+            let idx = y * wu + x;
+            let mut d = dist[idx];
+            if x > 0 {
+                d = d.min(dist[idx - 1].saturating_add(3));
+            }
+            if y > 0 {
+                d = d.min(dist[idx - wu].saturating_add(3));
+                if x > 0 {
+                    d = d.min(dist[idx - wu - 1].saturating_add(4));
+                }
+                if x + 1 < wu {
+                    d = d.min(dist[idx - wu + 1].saturating_add(4));
+                }
+            }
+            dist[idx] = d;
+        }
+    }
+
+    // Backward pass
+    for y in (0..hu).rev() {
+        for x in (0..wu).rev() {
+            let idx = y * wu + x;
+            let mut d = dist[idx];
+            if x + 1 < wu {
+                d = d.min(dist[idx + 1].saturating_add(3));
+            }
+            if y + 1 < hu {
+                d = d.min(dist[idx + wu].saturating_add(3));
+                if x + 1 < wu {
+                    d = d.min(dist[idx + wu + 1].saturating_add(4));
+                }
+                if x > 0 {
+                    d = d.min(dist[idx + wu - 1].saturating_add(4));
+                }
+            }
+            dist[idx] = d;
+        }
+    }
+
+    let dilated: Vec<bool> = dist.iter().map(|&d| d <= max_cost).collect();
+    let mut safe_outer = vec![false; total];
+    outer_flood_fill_plain(&dilated, w, h, seed_points, &mut safe_outer);
+    safe_outer
+}
+
+/// Pass C: Geodesic expansion (bucketed Dijkstra, Chamfer 3-4 weights) from `safe_outer`
+/// back to the exact outline, strictly constrained to `!barrier`.
+fn geodesic_expand_to_outline(
+    barrier: &[bool],
+    safe_outer: &[bool],
+    w: u32,
+    h: u32,
+    limit: u32,
+    removed: &mut [bool],
+) {
+    let wu = w as usize;
+    let hu = h as usize;
+    let total = wu * hu;
+    const INF: u32 = u32::MAX / 4;
+
+    let mut geo = vec![INF; total];
+    let max_bucket = limit as usize;
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); max_bucket + 1];
+
+    for i in 0..total {
+        if safe_outer[i] {
+            geo[i] = 0;
+            buckets[0].push(i);
+        }
+    }
+
+    let dirs: [(isize, isize, u32); 8] = [
+        (-1, 0, 3),
+        (1, 0, 3),
+        (0, -1, 3),
+        (0, 1, 3),
+        (-1, -1, 4),
+        (1, -1, 4),
+        (-1, 1, 4),
+        (1, 1, 4),
+    ];
+
+    for cost in 0..=max_bucket {
+        while let Some(idx) = buckets[cost].pop() {
+            if geo[idx] != cost as u32 {
+                continue;
+            }
+            let x = (idx % wu) as isize;
+            let y = (idx / wu) as isize;
+            for (dx, dy, step_w) in dirs {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= wu as isize || ny >= hu as isize {
+                    continue;
+                }
+                let nidx = (ny as usize) * wu + (nx as usize);
+                if barrier[nidx] {
+                    continue;
+                }
+                let nd = (cost as u32).saturating_add(step_w);
+                if nd <= limit && nd < geo[nidx] {
+                    geo[nidx] = nd;
+                    buckets[nd as usize].push(nidx);
+                }
+            }
+        }
+    }
+
+    for i in 0..total {
+        removed[i] = geo[i] <= limit;
+    }
+}
+
+/// Magic Wand click-to-erase: removes a contiguous region matching the clicked pixel color.
+pub fn flood_erase_at(img: &mut RgbaImage, sx: u32, sy: u32, tolerance: f32) {
+    let w = img.width();
+    let h = img.height();
+    if sx >= w || sy >= h {
+        return;
+    }
+    let start_px = img.get_pixel(sx, sy).0;
+    if start_px[3] == 0 {
+        return;
+    }
+    let target = [start_px[0], start_px[1], start_px[2]];
+    let max_dist = (tolerance.clamp(0.0, 100.0) / 100.0) * 441.673;
+    let max_dist_sq = max_dist * max_dist;
+
+    let mut visited = vec![false; (w as usize) * (h as usize)];
+    let mut queue = VecDeque::new();
+    let start_idx = (sy as usize) * (w as usize) + (sx as usize);
+    visited[start_idx] = true;
+    queue.push_back((sx, sy));
+
+    while let Some((x, y)) = queue.pop_front() {
+        img.get_pixel_mut(x, y).0[3] = 0;
+        let neighbors = [
+            (x.wrapping_sub(1), y, x > 0),
+            (x + 1, y, x + 1 < w),
+            (x, y.wrapping_sub(1), y > 0),
+            (x, y + 1, y + 1 < h),
+        ];
+        for (nx, ny, ok) in neighbors {
+            if !ok {
+                continue;
+            }
+            let nidx = (ny as usize) * (w as usize) + (nx as usize);
+            if visited[nidx] {
+                continue;
+            }
+            let px = img.get_pixel(nx, ny).0;
+            if px[3] > 0 && color_matches(px, target, max_dist_sq) {
+                visited[nidx] = true;
+                queue.push_back((nx, ny));
             }
         }
     }
