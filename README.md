@@ -35,12 +35,12 @@ The embedded default skin includes 5 animated states trimmed to a shared boundin
 Mix built-in animations, hand-drawn illustrations, and crisp pixel art on the same desktop — Desk Mate automatically balances visual sizes across different resolutions and keeps every character synced to your typing.
 
 <div align="center">
-  <img src="docs/assets/showcase_multi_character.gif" width="760" alt="Multi-character custom skin showcase: Default Robot, Mochi Pup, and Pixel Frog typing together" />
+  <img src="docs/assets/showcase_multi_character.gif" width="600" alt="Multi-character custom skin showcase: Pixel Frog, Mochi Pup, and Default Robot typing together" />
 </div>
 
-| Default Robot (Built-in) | Mochi Pup (Sample Skin) | Pixel Frog (Sample Skin) |
+| Pixel Frog (Sample Skin) | Mochi Pup (Sample Skin) | Default Robot (Built-in) |
 | :---: | :---: | :---: |
-| Embedded animated GIF | Illustrated PNG (`autoFit`) | 32×32 Pixel Art (`pixelArt` + `autoFit`) |
+| 32×32 Pixel Art (`pixelArt` + `autoFit`) | Illustrated PNG (`autoFit`) | Embedded animated GIF |
 
 > **Try it right now**: Download [`mochi_pup.zip`](examples/skins/mochi_pup.zip) or [`pixel_frog.zip`](examples/skins/pixel_frog.zip) from [`examples/skins/`](examples/skins/README.md) and **drag and drop the `.zip` straight onto a character** (or right-click → **Import Skin from ZIP...**). All showcase and sample assets are original MIT-licensed artwork.
 

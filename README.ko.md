@@ -35,12 +35,12 @@
 내장 애니메이션, 손그림 일러스트, 선명한 도트 아트를 한 화면에 함께 띄울 수 있다. 원본 해상도와 비율이 달라도 크기를 자동으로 균형 있게 맞추고, 모든 캐릭터가 타이핑에 맞춰 동시에 반응한다.
 
 <div align="center">
-  <img src="docs/assets/showcase_multi_character.gif" width="760" alt="멀티 캐릭터 커스텀 스킨 미리보기: 기본 로봇, Mochi Pup, Pixel Frog" />
+  <img src="docs/assets/showcase_multi_character.gif" width="600" alt="멀티 캐릭터 커스텀 스킨 미리보기: Pixel Frog, Mochi Pup, 기본 로봇" />
 </div>
 
-| 기본 로봇 (내장) | Mochi Pup (샘플 스킨) | Pixel Frog (샘플 스킨) |
+| Pixel Frog (샘플 스킨) | Mochi Pup (샘플 스킨) | 기본 로봇 (내장) |
 | :---: | :---: | :---: |
-| 내장 애니메이션 GIF | 일러스트 PNG (`autoFit`) | 32×32 도트 아트 (`pixelArt` + `autoFit`) |
+| 32×32 도트 아트 (`pixelArt` + `autoFit`) | 일러스트 PNG (`autoFit`) | 내장 애니메이션 GIF |
 
 > **바로 체험하기**: [`examples/skins/`](examples/skins/README.md)의 [`mochi_pup.zip`](examples/skins/mochi_pup.zip) 또는 [`pixel_frog.zip`](examples/skins/pixel_frog.zip)을 내려받아 **실행 중인 캐릭터 위로 끌어다 놓거나** 우클릭 → **`ZIP에서 스킨 가져오기...`**로 선택하면 즉시 설치·적용된다. 저장소의 모든 쇼케이스·샘플 리소스는 MIT 라이선스를 따르는 오리지널 제작물이다.
 
