@@ -1,0 +1,17 @@
+[package]
+name = "desk-mate-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "desk-mate"
+path = "src/main.rs"
+
+[dependencies]
+desk-mate-core.workspace = true
+desk-mate-skin.workspace = true
+desk-mate-render.workspace = true
+desk-mate-editor.workspace = true
+desk-mate-platform.workspace = true
+image.workspace = true

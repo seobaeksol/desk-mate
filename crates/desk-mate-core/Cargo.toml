@@ -1,0 +1,12 @@
+[package]
+name = "desk-mate-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+dirs.workspace = true
+thiserror.workspace = true

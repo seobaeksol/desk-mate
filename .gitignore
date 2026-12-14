@@ -1,0 +1,5 @@
+/target
+*.pdb
+*.log
+skins/default_template/
+*.tmp
