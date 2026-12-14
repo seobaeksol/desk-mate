@@ -64,6 +64,7 @@ The embedded default skin includes 5 animated states trimmed to a shared boundin
 3. Right-click a character or the system tray icon (`^`) to:
    - **Add Character** (default or any skin inside `skins/`).
    - **Open Skin Editor** to build or tweak skins visually.
+   - **Import Skin from ZIP...** to install and apply a shared skin `.zip` package in one click.
    - Adjust **Size** (6 presets), **Idle Delay** (`0.5s` / `0.8s` / `1.5s` / `3.0s`), **Always on Top**, and **Lock Position**.
    - Switch **Language / 언어** (`System Default`, `한국어`, `English`) live.
 

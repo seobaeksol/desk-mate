@@ -20,6 +20,10 @@ pub enum SkinError {
     Image(#[from] image::ImageError),
     #[error("Invalid skin id: {0}")]
     InvalidSkinId(String),
+    #[error("ZIP error: {0}")]
+    Zip(String),
+    #[error("Archive contains no valid PNG or GIF sprites")]
+    NoValidSprites,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

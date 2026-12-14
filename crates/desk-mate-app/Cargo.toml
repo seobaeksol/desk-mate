@@ -16,3 +16,4 @@ desk-mate-render.workspace = true
 desk-mate-editor.workspace = true
 desk-mate-platform.workspace = true
 image.workspace = true
+rfd.workspace = true

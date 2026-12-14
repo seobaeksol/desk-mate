@@ -43,6 +43,7 @@ pub enum TextKey {
     AddCharacter,
     SkinRefresh,
     SkinOpenEditor,
+    SkinImportZip,
     SkinOpenFolder,
     SkinExportTemplate,
     SizeMenu,
@@ -77,6 +78,8 @@ pub enum TextKey {
     ExportSuccessTitle,
     OpenFolderErrorTitle,
     ExportErrorTitle,
+    ImportZipSuccessTitle,
+    ImportZipErrorTitle,
     // Skin Editor Labels (plain user-friendly wording)
     EditorWindowTitle,
     EditorNewSkin,
@@ -234,6 +237,8 @@ pub fn tr(locale: Locale, key: TextKey) -> &'static str {
         (Locale::En, SkinRefresh) => "Reload Current Skin",
         (Locale::Ko, SkinOpenEditor) => "스킨 에디터 열기",
         (Locale::En, SkinOpenEditor) => "Open Skin Editor",
+        (Locale::Ko, SkinImportZip) => "ZIP에서 스킨 가져오기...",
+        (Locale::En, SkinImportZip) => "Import Skin from ZIP...",
         (Locale::Ko, SkinOpenFolder) => "스킨 폴더 열기",
         (Locale::En, SkinOpenFolder) => "Open Skins Folder",
         (Locale::Ko, SkinExportTemplate) => "기본 이미지 내보내기 (템플릿)",
@@ -309,6 +314,10 @@ pub fn tr(locale: Locale, key: TextKey) -> &'static str {
         (Locale::En, OpenFolderErrorTitle) => "Could Not Open Folder",
         (Locale::Ko, ExportErrorTitle) => "템플릿 내보내기 오류",
         (Locale::En, ExportErrorTitle) => "Export Error",
+        (Locale::Ko, ImportZipSuccessTitle) => "스킨 가져오기 완료",
+        (Locale::En, ImportZipSuccessTitle) => "Skin Imported",
+        (Locale::Ko, ImportZipErrorTitle) => "스킨 가져오기 실패",
+        (Locale::En, ImportZipErrorTitle) => "Import Failed",
 
         // Skin Editor labels
         (Locale::Ko, EditorWindowTitle) => "Desk Mate 스킨 에디터",
@@ -672,5 +681,19 @@ pub fn fmt_export_error(locale: Locale, msg: &str) -> String {
     match locale {
         Locale::Ko => format!("템플릿 내보내기 중 오류가 발생했어요:\n{msg}"),
         Locale::En => format!("Failed to export template:\n{msg}"),
+    }
+}
+
+pub fn fmt_import_zip_success(locale: Locale, display_name: &str) -> String {
+    match locale {
+        Locale::Ko => format!("'{display_name}' 스킨을 가져와 바로 적용했어요!"),
+        Locale::En => format!("Imported and applied skin '{display_name}'!"),
+    }
+}
+
+pub fn fmt_import_zip_error(locale: Locale, msg: &str) -> String {
+    match locale {
+        Locale::Ko => format!("ZIP 스킨을 가져올 수 없어요:\n{msg}"),
+        Locale::En => format!("Could not import skin ZIP:\n{msg}"),
     }
 }

@@ -8,11 +8,11 @@ use std::time::Instant;
 
 use desk_mate_core::{
     arrange_all_default, default_config_path, default_spot, find_spawn_spot, fmt_character_label,
-    fmt_character_label_hidden, fmt_export_error, fmt_export_success, fmt_max_instances,
-    fmt_open_folder_error, fmt_rest_option, fmt_running_characters, fmt_skin_menu,
-    fmt_tray_tooltip, load_config, on_any_screen, save_config_atomic, tr, window_dimensions,
-    AppConfig, CharacterEngine, InstanceConfig, KeyKind, LanguagePref, Locale, Rect, TextKey,
-    MAX_INSTANCES, REST_MS_PRESETS, SIZE_PRESETS,
+    fmt_character_label_hidden, fmt_export_error, fmt_export_success, fmt_import_zip_error,
+    fmt_import_zip_success, fmt_max_instances, fmt_open_folder_error, fmt_rest_option,
+    fmt_running_characters, fmt_skin_menu, fmt_tray_tooltip, load_config, on_any_screen,
+    save_config_atomic, tr, window_dimensions, AppConfig, CharacterEngine, InstanceConfig, KeyKind,
+    LanguagePref, Locale, Rect, TextKey, MAX_INSTANCES, REST_MS_PRESETS, SIZE_PRESETS,
 };
 use desk_mate_platform::{
     clear_window_event_handler, detect_system_locale, enumerate_monitors, is_autostart_enabled,
@@ -24,7 +24,8 @@ use desk_mate_platform::{
 };
 use desk_mate_render::{render_frame_bgra, RenderParams};
 use desk_mate_skin::{
-    default_skins_root, discover_skins, export_built_in_template, LoadedSkin, SkinPool,
+    default_skins_root, discover_skins, export_built_in_template, import_skin_zip, LoadedSkin,
+    SkinPool,
 };
 
 struct CharacterRuntime {
@@ -73,6 +74,7 @@ enum MenuAction {
     SetSkin(usize, String),
     RefreshSkin(String),
     OpenSkinEditor(Option<String>),
+    ImportSkinZip(Option<usize>),
     OpenSkinsFolder,
     ExportTemplate,
     SetSize(usize, i32),
@@ -86,6 +88,56 @@ enum MenuAction {
     SetLanguage(LanguagePref),
     ShowAbout,
     Quit,
+}
+
+enum PostMenuTask {
+    Dialog(PendingDialog),
+    ImportSkinZip { target_uid: Option<usize> },
+}
+
+fn execute_post_menu_task(rc: &Rc<RefCell<AppState>>, task: PostMenuTask) {
+    match task {
+        PostMenuTask::Dialog(d) => d.show(),
+        PostMenuTask::ImportSkinZip { target_uid } => {
+            let picked = rfd::FileDialog::new()
+                .add_filter("Skin ZIP", &["zip"])
+                .pick_file();
+            let Some(zip_path) = picked else {
+                return;
+            };
+            let (skins_root, locale) = {
+                let Ok(st) = rc.try_borrow() else {
+                    return;
+                };
+                (st.skin_pool.skins_root().clone(), st.locale)
+            };
+            let result = import_skin_zip(&skins_root, &zip_path);
+            let dialog = match result {
+                Ok(imported) => {
+                    if let Ok(mut st) = rc.try_borrow_mut() {
+                        st.skin_pool.invalidate(&imported.id);
+                        let uid = target_uid.or_else(|| st.chars.first().map(|c| c.uid));
+                        if let Some(u) = uid {
+                            st.apply_skin_to(u, &imported.id, true);
+                        }
+                    }
+                    PendingDialog {
+                        title: tr(locale, TextKey::ImportZipSuccessTitle).to_string(),
+                        body: fmt_import_zip_success(locale, &imported.display_name),
+                        is_warning: false,
+                        open_after: None,
+                    }
+                }
+                Err(err) => PendingDialog {
+                    title: tr(locale, TextKey::ImportZipErrorTitle).to_string(),
+                    body: fmt_import_zip_error(locale, &err.to_string()),
+                    is_warning: true,
+                    open_after: None,
+                },
+            };
+            dialog.show();
+        }
+    }
 }
 
 struct PendingDialog {
@@ -268,14 +320,14 @@ fn show_character_menu_modal(rc: &Rc<RefCell<AppState>>, uid: usize, x: i32, y: 
     let Some(action) = actions.remove(&cmd) else {
         return;
     };
-    let dialog = if let Ok(mut st) = rc.try_borrow_mut() {
+    let Some(task) = (if let Ok(mut st) = rc.try_borrow_mut() {
         st.dispatch_menu_action(action)
     } else {
         None
+    }) else {
+        return;
     };
-    if let Some(d) = dialog {
-        d.show();
-    }
+    execute_post_menu_task(rc, task);
 }
 
 fn show_tray_menu_modal(rc: &Rc<RefCell<AppState>>, x: i32, y: i32) {
@@ -292,14 +344,14 @@ fn show_tray_menu_modal(rc: &Rc<RefCell<AppState>>, x: i32, y: i32) {
     let Some(action) = actions.remove(&cmd) else {
         return;
     };
-    let dialog = if let Ok(mut st) = rc.try_borrow_mut() {
+    let Some(task) = (if let Ok(mut st) = rc.try_borrow_mut() {
         st.dispatch_menu_action(action)
     } else {
         None
+    }) else {
+        return;
     };
-    if let Some(d) = dialog {
-        d.show();
-    }
+    execute_post_menu_task(rc, task);
 }
 
 impl AppState {
@@ -810,6 +862,12 @@ impl AppState {
             }),
         ));
         skin_items.push(add(
+            tr(locale, TextKey::SkinImportZip).to_string(),
+            false,
+            true,
+            MenuAction::ImportSkinZip(Some(uid)),
+        ));
+        skin_items.push(add(
             tr(locale, TextKey::SkinRefresh).to_string(),
             false,
             true,
@@ -1054,6 +1112,12 @@ impl AppState {
             MenuAction::OpenSkinEditor(None),
         ));
         items.push(add(
+            tr(locale, TextKey::SkinImportZip).to_string(),
+            false,
+            true,
+            MenuAction::ImportSkinZip(None),
+        ));
+        items.push(add(
             tr(locale, TextKey::SkinOpenFolder).to_string(),
             false,
             true,
@@ -1090,7 +1154,7 @@ impl AppState {
         (owner, items, actions)
     }
 
-    fn dispatch_menu_action(&mut self, action: MenuAction) -> Option<PendingDialog> {
+    fn dispatch_menu_action(&mut self, action: MenuAction) -> Option<PostMenuTask> {
         match action {
             MenuAction::HideChar(uid) => {
                 if let Some(ch) = self.chars.iter().find(|c| c.uid == uid) {
@@ -1137,12 +1201,23 @@ impl AppState {
                 self.save_config();
             }
             MenuAction::CloseChar(uid) => self.close_character(uid),
-            MenuAction::AddChar(skin_id, anchor) => return self.add_character(&skin_id, anchor),
+            MenuAction::AddChar(skin_id, anchor) => {
+                return self
+                    .add_character(&skin_id, anchor)
+                    .map(PostMenuTask::Dialog);
+            }
             MenuAction::SetSkin(uid, skin_id) => self.apply_skin_to(uid, &skin_id, true),
             MenuAction::RefreshSkin(skin_id) => self.refresh_skin(&skin_id),
             MenuAction::OpenSkinEditor(skin_id) => self.open_skin_editor(skin_id),
-            MenuAction::OpenSkinsFolder => return self.open_skins_folder(),
-            MenuAction::ExportTemplate => return self.export_template(),
+            MenuAction::ImportSkinZip(target_uid) => {
+                return Some(PostMenuTask::ImportSkinZip { target_uid });
+            }
+            MenuAction::OpenSkinsFolder => {
+                return self.open_skins_folder().map(PostMenuTask::Dialog);
+            }
+            MenuAction::ExportTemplate => {
+                return self.export_template().map(PostMenuTask::Dialog);
+            }
             MenuAction::SetSize(uid, size) => {
                 if let Some(ch) = self.chars.iter_mut().find(|c| c.uid == uid) {
                     ch.config.size = size;
@@ -1194,12 +1269,12 @@ impl AppState {
             }
             MenuAction::SetLanguage(pref) => self.set_language(pref),
             MenuAction::ShowAbout => {
-                return Some(PendingDialog {
+                return Some(PostMenuTask::Dialog(PendingDialog {
                     title: tr(self.locale, TextKey::AboutTitle).to_string(),
                     body: tr(self.locale, TextKey::AboutBody).to_string(),
                     is_warning: false,
                     open_after: None,
-                });
+                }));
             }
             MenuAction::Quit => self.quit(),
         }

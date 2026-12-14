@@ -11,3 +11,4 @@ serde_json.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 image.workspace = true
+zip.workspace = true
