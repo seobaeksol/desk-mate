@@ -5,7 +5,8 @@ use desk_mate_core::Mood;
 use image::{Rgba, RgbaImage};
 
 use desk_mate_skin::{
-    discover_skins, export_built_in_template, parse_skin_json, validate_skin_id, SkinPool,
+    discover_skins, export_built_in_template, load_built_in, parse_skin_json, validate_skin_id,
+    SkinPool,
 };
 
 #[test]
@@ -90,4 +91,28 @@ fn pool_shares_and_releases_weak_entries() {
     assert!(exported.join("sprites").join("type_00.png").is_file());
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn built_in_skin_loads_embedded_gif_frames_and_trims_margins() {
+    let skin = load_built_in();
+    assert!(skin.is_built_in);
+    assert_eq!(skin.sprites[Mood::Rest.index()].len(), 30);
+    assert_eq!(skin.sprites[Mood::Typing.index()].len(), 16);
+    assert_eq!(skin.sprites[Mood::Fast.index()].len(), 12);
+    assert_eq!(skin.sprites[Mood::Back.index()].len(), 6);
+    assert_eq!(skin.sprites[Mood::Enter.index()].len(), 6);
+
+    let first = &skin.sprites[Mood::Rest.index()][0];
+    assert!(first.width > 0 && first.width < 400);
+    assert!(first.height > 0 && first.height < 360);
+
+    for mood in Mood::ALL {
+        for frame in &skin.sprites[mood.index()] {
+            assert_eq!((frame.width, frame.height), (first.width, first.height));
+        }
+    }
+
+    assert_eq!(skin.tray_rgba.len(), 32 * 32 * 4);
+    assert!(skin.tray_rgba.chunks_exact(4).any(|px| px[3] > 0));
 }
