@@ -1,0 +1,14 @@
+{
+  "name": "Pixel Frog",
+  "scale": 1.0,
+  "autoFit": true,
+  "pixelArt": true,
+  "enterHoldSec": 1.0,
+  "fps": {
+    "rest": 3,
+    "type": 10,
+    "fast": 16,
+    "back": 10,
+    "enter": 8
+  }
+}

@@ -241,3 +241,36 @@ fn resolve_skins_root_prefers_writable_primary_else_fallback() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn sample_example_skin_zips_import_and_load_cleanly() {
+    let examples_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("skins");
+    let root = std::env::temp_dir().join("desk_mate_sample_skins_import_test");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    for (zip_name, expect_pixel_art) in [("mochi_pup.zip", false), ("pixel_frog.zip", true)] {
+        let zip_path = examples_dir.join(zip_name);
+        assert!(zip_path.is_file(), "missing {}", zip_path.display());
+
+        let imported = import_skin_zip(&root, &zip_path).expect("import sample skin zip");
+        let loaded = load_skin(&root, &imported.id);
+        assert!(!loaded.is_built_in);
+        assert!(loaded.config.auto_fit);
+        assert_eq!(loaded.config.pixel_art, expect_pixel_art);
+        for mood in Mood::ALL {
+            assert!(
+                !loaded.sprites[mood.index()].is_empty(),
+                "{zip_name} missing frames for {mood:?}"
+            );
+        }
+        assert_eq!(loaded.tray_rgba.len(), 32 * 32 * 4);
+        assert!(loaded.tray_rgba.chunks_exact(4).any(|px| px[3] > 0));
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}

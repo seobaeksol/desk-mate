@@ -30,6 +30,36 @@
 
 ---
 
+## 커스텀 스킨 & 멀티 캐릭터 미리보기
+
+내장 애니메이션, 손그림 일러스트, 선명한 도트 아트를 한 화면에 함께 띄울 수 있다. 원본 해상도와 비율이 달라도 크기를 자동으로 균형 있게 맞추고, 모든 캐릭터가 타이핑에 맞춰 동시에 반응한다.
+
+<div align="center">
+  <img src="docs/assets/showcase_multi_character.gif" width="760" alt="멀티 캐릭터 커스텀 스킨 미리보기: 기본 로봇, Mochi Pup, Pixel Frog" />
+</div>
+
+| 기본 로봇 (내장) | Mochi Pup (샘플 스킨) | Pixel Frog (샘플 스킨) |
+| :---: | :---: | :---: |
+| 내장 애니메이션 GIF | 일러스트 PNG (`autoFit`) | 32×32 도트 아트 (`pixelArt` + `autoFit`) |
+
+> **바로 체험하기**: [`examples/skins/`](examples/skins/README.md)의 [`mochi_pup.zip`](examples/skins/mochi_pup.zip) 또는 [`pixel_frog.zip`](examples/skins/pixel_frog.zip)을 내려받아 **실행 중인 캐릭터 위로 끌어다 놓거나** 우클릭 → **`ZIP에서 스킨 가져오기...`**로 선택하면 즉시 설치·적용된다. 저장소의 모든 쇼케이스·샘플 리소스는 MIT 라이선스를 따르는 오리지널 제작물이다.
+
+---
+
+## 원하는 이미지·GIF를 바로 스킨으로
+
+직접 그린 일러스트, 스프라이트 시트, 애니메이션 GIF가 있다면 내장 **스킨 에디터**에 끌어다 놓고 배경을 자동으로 지울 수 있다. **`선화 틈새 막기`** 기능이 외곽선이 살짝 끊긴 흰색·밝은 캐릭터의 안쪽 색을 지우지 않고 배경만 분리한다.
+
+<div align="center">
+  <img src="docs/assets/showcase_bg_removal.png" width="740" alt="내장 스킨 에디터 자동 배경 제거 전후 비교" />
+</div>
+
+| 적용 전 | 적용 후 |
+| :---: | :---: |
+| 흰색 배경 원본 일러스트 | 내장 스킨 에디터 자동 배경 제거 결과 |
+
+---
+
 ## 주요 기능
 
 - **실시간 타이핑 반응 & 3축 스프링 물리**
@@ -83,6 +113,7 @@ GitHub Releases 페이지에서 원하는 방식을 선택해 내려받는다.
 
 내장 **스킨 에디터**(권장)로 만들거나, 실행 파일 옆 `skins/<스킨이름>/` 폴더에 이미지와 `skin.json`을 직접 배치할 수 있다.
 
+바로 가져와 체험할 수 있는 오리지널 샘플 스킨(`mochi_pup.zip`, `pixel_frog.zip`)은 [`examples/skins/`](examples/skins/README.md)에 준비되어 있다.  
 에디터 사용법, PNG/GIF 파일명 규칙, 폴백 규칙, `skin.json` 전체 옵션은 [커스텀 스킨 제작 가이드 (docs/SKIN_GUIDE.md)](docs/SKIN_GUIDE.md)를 참고한다.
 
 ---

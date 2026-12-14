@@ -6,6 +6,8 @@ Desk Mate는 세 가지 방법으로 커스텀 스킨을 추가할 수 있다.
 2. **내장 스킨 에디터 사용 (권장)**: 이미지·GIF 등록, 배경 지우기, 스프라이트 자르기·정렬, 실시간 미리보기까지 앱 안에서 끝낸다.
 3. **수동 폴더 구성**: 실행 파일(`desk-mate.exe`) 옆 `skins/<스킨이름>/` 폴더에 PNG/GIF와 `skin.json`을 직접 배치한다.
 
+> **샘플 스킨으로 바로 테스트하기**: [`examples/skins/`](../examples/skins/README.md)에 MIT 라이선스 오리지널 샘플 스킨([`mochi_pup.zip`](../examples/skins/mochi_pup.zip), [`pixel_frog.zip`](../examples/skins/pixel_frog.zip))이 포함되어 있다. 실행 중인 캐릭터 위로 끌어다 놓으면 즉시 설치된다.
+
 ---
 
 ## 1. 내장 스킨 에디터로 만들기 (권장)
@@ -26,6 +28,12 @@ Desk Mate는 세 가지 방법으로 커스텀 스킨을 추가할 수 있다.
 3. **미리보기 & 저장**
    - 오른쪽 미리보기 입력창에 글자를 쳐서 반응 속도와 크기를 확인한다.
    - 상단 **`스킨 이름`**을 입력하고 **`저장 및 적용`**을 누르면 `skins/`에 원자적으로 저장되고 바탕화면 캐릭터에 즉시 반영된다.
+
+<div align="center">
+  <img src="assets/showcase_bg_removal.png" width="680" alt="내장 스킨 에디터 자동 배경 제거 전후 비교" />
+</div>
+
+*흰색 배경 원본 일러스트를 내장 스킨 에디터의 자동 배경 제거로 분리한 실제 결과다.*
 
 ---
 

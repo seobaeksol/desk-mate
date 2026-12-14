@@ -30,6 +30,36 @@ The embedded default skin includes 5 animated states trimmed to a shared boundin
 
 ---
 
+## Custom Skins & Multi-Character Showcase
+
+Mix built-in animations, hand-drawn illustrations, and crisp pixel art on the same desktop — Desk Mate automatically balances visual sizes across different resolutions and keeps every character synced to your typing.
+
+<div align="center">
+  <img src="docs/assets/showcase_multi_character.gif" width="760" alt="Multi-character custom skin showcase: Default Robot, Mochi Pup, and Pixel Frog typing together" />
+</div>
+
+| Default Robot (Built-in) | Mochi Pup (Sample Skin) | Pixel Frog (Sample Skin) |
+| :---: | :---: | :---: |
+| Embedded animated GIF | Illustrated PNG (`autoFit`) | 32×32 Pixel Art (`pixelArt` + `autoFit`) |
+
+> **Try it right now**: Download [`mochi_pup.zip`](examples/skins/mochi_pup.zip) or [`pixel_frog.zip`](examples/skins/pixel_frog.zip) from [`examples/skins/`](examples/skins/README.md) and **drag and drop the `.zip` straight onto a character** (or right-click → **Import Skin from ZIP...**). All showcase and sample assets are original MIT-licensed artwork.
+
+---
+
+## Turn Any Image or GIF into a Skin
+
+Have your own drawing, sprite sheet, or animated GIF? Open the built-in **Skin Editor**, drop it in, and remove the background automatically — **gap-closing flood fill** protects white and light-colored characters even when outlines have small gaps.
+
+<div align="center">
+  <img src="docs/assets/showcase_bg_removal.png" width="740" alt="Skin Editor before and after automatic gap-closing background removal" />
+</div>
+
+| Before | After |
+| :---: | :---: |
+| Original white-background illustration | Automatic background removal in the built-in Skin Editor |
+
+---
+
 ## Key Features
 
 - **Real-time Typing Reactions & 3-Axis Spring Physics**
@@ -83,6 +113,7 @@ Download from the GitHub Releases page:
 
 Create custom skins either visually with the built-in **Skin Editor** (recommended) or by placing files in `skins/<skin_name>/` next to `desk-mate.exe`.
 
+Ready-to-import original sample skins (`mochi_pup.zip`, `pixel_frog.zip`) are available in [`examples/skins/`](examples/skins/README.md).  
 See the [Custom Skin Guide (docs/SKIN_GUIDE.md)](docs/SKIN_GUIDE.md) for the editor workflow, PNG/GIF naming rules, fallback chain, and `skin.json` reference.
 
 ---
