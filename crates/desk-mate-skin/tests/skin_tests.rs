@@ -190,3 +190,29 @@ fn import_zip_flat_wrapped_alias_and_rejects_traversal() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn custom_skin_auto_normalizes_transparent_margins() {
+    let root = std::env::temp_dir().join("desk_mate_normalize_test");
+    let sprites_dir = root.join("padded").join("sprites");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&sprites_dir).unwrap();
+
+    // 640x360 image containing only a 100x100 opaque character in the center
+    let mut img = RgbaImage::new(640, 360);
+    for y in 130..230 {
+        for x in 270..370 {
+            img.put_pixel(x, y, Rgba([120, 180, 240, 255]));
+        }
+    }
+    img.save(sprites_dir.join("type_00.png")).unwrap();
+
+    let loaded = load_skin(&root, "padded");
+    assert!(!loaded.is_built_in);
+    let frame = &loaded.sprites[Mood::Typing.index()][0];
+    // Cropped to ~104x104 (100x100 + 2px padding on each side)
+    assert!(frame.width <= 110 && frame.height <= 110);
+    assert_eq!(loaded.reference_size, (frame.width, frame.height));
+
+    let _ = fs::remove_dir_all(&root);
+}

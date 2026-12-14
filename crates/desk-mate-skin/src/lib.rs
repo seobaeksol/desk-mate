@@ -15,6 +15,6 @@ pub use loader::{
 };
 pub use pool::SkinPool;
 pub use sprite::{
-    decode_gif_bytes, premultiply_rgba, resize_square_rgba, unpremultiply_rgba, LoadedSkin,
-    SpriteFrame, TRAY_ICON_SIZE,
+    decode_gif_bytes, normalize_mood_images, premultiply_rgba, primary_reference_size,
+    resize_square_rgba, unpremultiply_rgba, LoadedSkin, SpriteFrame, TRAY_ICON_SIZE,
 };

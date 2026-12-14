@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::Once;
 
 use desk_mate_core::Rect;
@@ -8,13 +9,15 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetDC, ReleaseDC, AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
     IsWindowVisible, RegisterClassW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     UpdateLayeredWindow, GWLP_USERDATA, HTCAPTION, HTCLIENT, HWND_NOTOPMOST, HWND_TOPMOST,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA, ULW_ALPHA, WM_CLOSE,
-    WM_CONTEXTMENU, WM_MOVE, WM_NCHITTEST, WM_NCRBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_CONTEXTMENU, WM_DROPFILES, WM_MOUSEWHEEL, WM_MOVE, WM_NCHITTEST, WM_NCRBUTTONUP,
+    WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 use crate::dpi::window_dpi_scale;
@@ -24,6 +27,8 @@ use crate::to_wide;
 pub enum WindowEventKind {
     Moved(i32, i32),
     RightClick(i32, i32),
+    CtrlWheel(i32),
+    DroppedFile(PathBuf),
     CloseRequested,
 }
 
@@ -122,6 +127,30 @@ unsafe extern "system" fn wnd_proc(
                 }
                 0
             }
+            WM_MOUSEWHEEL => {
+                // MK_CONTROL == 0x0008
+                if (wparam & 0x0008) != 0 {
+                    let delta = ((wparam >> 16) as i16) as i32;
+                    emit_window_event(data.id, WindowEventKind::CtrlWheel(delta));
+                    0
+                } else {
+                    DefWindowProcW(hwnd, msg, wparam, lparam)
+                }
+            }
+            WM_DROPFILES => {
+                let hdrop = wparam as HDROP;
+                let len = DragQueryFileW(hdrop, 0, std::ptr::null_mut(), 0);
+                if len > 0 {
+                    let mut buf = vec![0u16; (len + 1) as usize];
+                    let copied = DragQueryFileW(hdrop, 0, buf.as_mut_ptr(), len + 1);
+                    if copied > 0 {
+                        let s = String::from_utf16_lossy(&buf[..copied as usize]);
+                        emit_window_event(data.id, WindowEventKind::DroppedFile(PathBuf::from(s)));
+                    }
+                }
+                DragFinish(hdrop);
+                0
+            }
             WM_CLOSE => {
                 emit_window_event(data.id, WindowEventKind::CloseRequested);
                 0
@@ -183,6 +212,7 @@ impl LayeredWindow {
                 GWLP_USERDATA,
                 user_data.as_mut() as *mut WindowUserData as isize,
             );
+            DragAcceptFiles(hwnd, 1);
         }
         let surface = LayeredSurface::new(width, height)?;
         Some(Self {

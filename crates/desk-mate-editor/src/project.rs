@@ -3,8 +3,8 @@ use std::path::Path;
 
 use desk_mate_core::Mood;
 use desk_mate_skin::{
-    load_built_in, load_skin, resize_square_rgba, validate_skin_id, LoadedSkin, SkinConfig,
-    SpriteFrame, TRAY_ICON_SIZE,
+    load_built_in, load_skin, normalize_mood_images, primary_reference_size, resize_square_rgba,
+    validate_skin_id, LoadedSkin, SkinConfig, SpriteFrame, TRAY_ICON_SIZE,
 };
 use image::RgbaImage;
 use thiserror::Error;
@@ -100,13 +100,56 @@ impl EditorProject {
 
     /// Builds an in-memory `LoadedSkin` for the live preview panel.
     pub fn to_preview_skin(&self) -> LoadedSkin {
-        let mut sprites: [Vec<SpriteFrame>; 5] = Default::default();
-        for mood in Mood::ALL {
-            sprites[mood.index()] = self.mood_frames[mood.index()]
+        let mut raw_moods: [Vec<RgbaImage>; 5] = [
+            self.mood_frames[0]
                 .iter()
-                .map(|f| SpriteFrame::from_rgba_image(&f.processed))
-                .collect();
-        }
+                .map(|f| f.processed.clone())
+                .collect(),
+            self.mood_frames[1]
+                .iter()
+                .map(|f| f.processed.clone())
+                .collect(),
+            self.mood_frames[2]
+                .iter()
+                .map(|f| f.processed.clone())
+                .collect(),
+            self.mood_frames[3]
+                .iter()
+                .map(|f| f.processed.clone())
+                .collect(),
+            self.mood_frames[4]
+                .iter()
+                .map(|f| f.processed.clone())
+                .collect(),
+        ];
+        let reference_size = if self.config.auto_fit {
+            normalize_mood_images(&mut raw_moods)
+        } else {
+            primary_reference_size(&raw_moods)
+        };
+
+        let mut sprites: [Vec<SpriteFrame>; 5] = [
+            raw_moods[0]
+                .iter()
+                .map(SpriteFrame::from_rgba_image)
+                .collect(),
+            raw_moods[1]
+                .iter()
+                .map(SpriteFrame::from_rgba_image)
+                .collect(),
+            raw_moods[2]
+                .iter()
+                .map(SpriteFrame::from_rgba_image)
+                .collect(),
+            raw_moods[3]
+                .iter()
+                .map(SpriteFrame::from_rgba_image)
+                .collect(),
+            raw_moods[4]
+                .iter()
+                .map(SpriteFrame::from_rgba_image)
+                .collect(),
+        ];
         let any = sprites
             .iter()
             .find(|l| !l.is_empty())
@@ -145,6 +188,7 @@ impl EditorProject {
             is_built_in: false,
             config: self.config.clone(),
             sprites,
+            reference_size,
             tray_rgba,
         }
     }

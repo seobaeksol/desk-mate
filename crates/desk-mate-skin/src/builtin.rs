@@ -2,12 +2,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use desk_mate_core::Mood;
-use image::{imageops, RgbaImage};
+use image::RgbaImage;
 
 use crate::config::SkinConfig;
 use crate::loader::SkinError;
 use crate::sprite::{
-    decode_gif_bytes, resize_square_rgba, LoadedSkin, SpriteFrame, TRAY_ICON_SIZE,
+    decode_gif_bytes, normalize_mood_images, resize_square_rgba, LoadedSkin, SpriteFrame,
+    TRAY_ICON_SIZE,
 };
 
 const REST_GIF: &[u8] = include_bytes!("../assets/default_skin/rest.gif");
@@ -16,8 +17,6 @@ const FAST_GIF: &[u8] = include_bytes!("../assets/default_skin/fast.gif");
 const BACK_GIF: &[u8] = include_bytes!("../assets/default_skin/back.gif");
 const ENTER_GIF: &[u8] = include_bytes!("../assets/default_skin/enter.gif");
 
-const CROP_PADDING: u32 = 2;
-
 pub fn load_built_in() -> LoadedSkin {
     let (rest_imgs, rest_fps) = decode_embedded_gif(REST_GIF);
     let (type_imgs, _) = decode_embedded_gif(TYPE_GIF);
@@ -25,37 +24,22 @@ pub fn load_built_in() -> LoadedSkin {
     let (back_imgs, back_fps) = decode_embedded_gif(BACK_GIF);
     let (enter_imgs, enter_fps) = decode_embedded_gif(ENTER_GIF);
 
-    let all_raw = [rest_imgs, type_imgs, fast_imgs, back_imgs, enter_imgs];
+    let mut all_raw = [rest_imgs, type_imgs, fast_imgs, back_imgs, enter_imgs];
+    let reference_size = normalize_mood_images(&mut all_raw);
 
-    let crop = compute_shared_bbox(&all_raw);
-
-    let crop_frames = |frames: &[RgbaImage]| -> Vec<SpriteFrame> {
-        frames
-            .iter()
-            .map(|img| {
-                if let Some((cx, cy, cw, ch)) = crop {
-                    let max_w = cw.min(img.width().saturating_sub(cx));
-                    let max_h = ch.min(img.height().saturating_sub(cy));
-                    if max_w > 0 && max_h > 0 {
-                        let cropped = imageops::crop_imm(img, cx, cy, max_w, max_h).to_image();
-                        return SpriteFrame::from_rgba_image(&cropped);
-                    }
-                }
-                SpriteFrame::from_rgba_image(img)
-            })
-            .collect()
+    let to_frames = |frames: &[RgbaImage]| -> Vec<SpriteFrame> {
+        frames.iter().map(SpriteFrame::from_rgba_image).collect()
     };
 
     let sprites = [
-        crop_frames(&all_raw[0]),
-        crop_frames(&all_raw[1]),
-        crop_frames(&all_raw[2]),
-        crop_frames(&all_raw[3]),
-        crop_frames(&all_raw[4]),
+        to_frames(&all_raw[0]),
+        to_frames(&all_raw[1]),
+        to_frames(&all_raw[2]),
+        to_frames(&all_raw[3]),
+        to_frames(&all_raw[4]),
     ];
 
-    let tray_src = sprites[Mood::Rest.index()][0].to_rgba_image();
-    let tray_rgba = resize_square_rgba(&tray_src, TRAY_ICON_SIZE, false);
+    let tray_rgba = resize_square_rgba(&all_raw[Mood::Rest.index()][0], TRAY_ICON_SIZE, false);
 
     let cfg = SkinConfig {
         name: None,
@@ -79,6 +63,7 @@ pub fn load_built_in() -> LoadedSkin {
         is_built_in: true,
         config: cfg,
         sprites,
+        reference_size,
         tray_rgba,
     }
 }
@@ -116,40 +101,4 @@ fn decode_embedded_gif(bytes: &[u8]) -> (Vec<RgbaImage>, Option<f64>) {
         "embedded default skin GIF has no frames"
     );
     (frames, fps)
-}
-
-fn compute_shared_bbox(groups: &[Vec<RgbaImage>; 5]) -> Option<(u32, u32, u32, u32)> {
-    let mut min_x = u32::MAX;
-    let mut min_y = u32::MAX;
-    let mut max_x = 0u32;
-    let mut max_y = 0u32;
-    let mut found = false;
-    let mut img_w = 0u32;
-    let mut img_h = 0u32;
-
-    for group in groups {
-        for img in group {
-            img_w = img_w.max(img.width());
-            img_h = img_h.max(img.height());
-            for (x, y, px) in img.enumerate_pixels() {
-                if px.0[3] > 0 {
-                    found = true;
-                    min_x = min_x.min(x);
-                    min_y = min_y.min(y);
-                    max_x = max_x.max(x);
-                    max_y = max_y.max(y);
-                }
-            }
-        }
-    }
-
-    if !found {
-        return None;
-    }
-
-    let x0 = min_x.saturating_sub(CROP_PADDING);
-    let y0 = min_y.saturating_sub(CROP_PADDING);
-    let x1 = (max_x + 1 + CROP_PADDING).min(img_w);
-    let y1 = (max_y + 1 + CROP_PADDING).min(img_h);
-    Some((x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)))
 }

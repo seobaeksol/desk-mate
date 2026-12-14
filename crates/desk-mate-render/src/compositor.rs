@@ -3,6 +3,8 @@ use desk_mate_skin::LoadedSkin;
 use tiny_skia::{FilterQuality, PixmapMut, PixmapPaint, PixmapRef, Transform};
 
 pub const AUTO_FIT_TARGET: f32 = 440.0;
+pub const TARGET_VISUAL_SIZE: f32 = 365.0;
+pub const MAX_FIT_EXTENT: f32 = 460.0;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RenderParams {
@@ -49,7 +51,13 @@ pub fn render_frame_rgba(
 
     let unit = (params.size as f32) * params.dpi_scale / AUTO_FIT_TARGET;
     let base_scale = if skin.config.auto_fit {
-        (AUTO_FIT_TARGET / frame.width as f32).min(AUTO_FIT_TARGET / frame.height as f32)
+        // Area-balanced geometric-mean scaling keeps wide, tall, and square skins visually uniform.
+        let ref_w = skin.reference_size.0.max(1) as f32;
+        let ref_h = skin.reference_size.1.max(1) as f32;
+        let geo_scale = TARGET_VISUAL_SIZE / (ref_w * ref_h).sqrt();
+        let max_scale =
+            (MAX_FIT_EXTENT / frame.width as f32).min(MAX_FIT_EXTENT / frame.height as f32);
+        geo_scale.min(max_scale)
     } else {
         1.0
     };

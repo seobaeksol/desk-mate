@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use desk_mate_core::{tr, CharacterEngine, KeyKind, Locale, Mood, TextKey};
 use desk_mate_render::{render_frame_rgba, RenderParams};
-use desk_mate_skin::{discover_skins, resize_square_rgba, unpremultiply_rgba, LoadedSkin};
+use desk_mate_skin::{
+    discover_skins, import_skin_zip, resize_square_rgba, unpremultiply_rgba, LoadedSkin,
+};
 use egui::{
     Color32, ColorImage, Context, CornerRadius, FontData, FontDefinitions, FontFamily,
     Key as EguiKey, Modifiers, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
@@ -110,11 +112,15 @@ struct BgJobResult {
 
 struct EditorState {
     locale: Locale,
+    show_welcome: bool,
     project: EditorProject,
     selected_slot: SelectedSlot,
     selected_frame: usize,
     active_tab: EditorToolTab,
     canvas_tool: CanvasTool,
+    canvas_zoom: f32,
+    canvas_pan: Vec2,
+    auto_normalize_on_save: bool,
     show_original: bool,
     brush_size: i32,
     brush_stroke_active: bool,
@@ -163,11 +169,15 @@ impl EditorState {
             .collect();
         Self {
             locale: opts.initial_locale,
+            show_welcome: opts.initial_skin.is_none(),
             project,
             selected_slot: SelectedSlot::Mood(Mood::Typing),
             selected_frame: 0,
             active_tab: EditorToolTab::BgRemove,
             canvas_tool: CanvasTool::None,
+            canvas_zoom: 1.0,
+            canvas_pan: Vec2::ZERO,
+            auto_normalize_on_save: true,
             show_original: false,
             brush_size: 14,
             brush_stroke_active: false,
@@ -928,8 +938,11 @@ fn draw_editor_ui(
                 .clicked()
             {
                 state.push_undo();
+                state.show_welcome = false;
                 state.project = EditorProject::default();
                 state.selected_frame = 0;
+                state.canvas_zoom = 1.0;
+                state.canvas_pan = Vec2::ZERO;
                 state.last_saved_id = None;
                 state.mark_all_dirty();
             }
@@ -939,17 +952,23 @@ fn draw_editor_ui(
                 .show_ui(ui, |ui| {
                     if ui.button(tr(locale, TextKey::DefaultSkinName)).clicked() {
                         state.push_undo();
+                        state.show_welcome = false;
                         state.project = EditorProject::load_from_skin(&opts.skins_root, None);
                         state.selected_frame = 0;
+                        state.canvas_zoom = 1.0;
+                        state.canvas_pan = Vec2::ZERO;
                         state.mark_all_dirty();
                     }
                     let skins = state.discovered_skins.clone();
                     for (id, display) in skins {
                         if ui.button(&display).clicked() {
                             state.push_undo();
+                            state.show_welcome = false;
                             state.project =
                                 EditorProject::load_from_skin(&opts.skins_root, Some(&id));
                             state.selected_frame = 0;
+                            state.canvas_zoom = 1.0;
+                            state.canvas_pan = Vec2::ZERO;
                             state.mark_all_dirty();
                         }
                     }
@@ -1019,6 +1038,12 @@ fn draw_editor_ui(
                 (opts.on_event)(EditorEvent::LanguageChanged(next));
             }
 
+            ui.checkbox(
+                &mut state.auto_normalize_on_save,
+                tr(locale, TextKey::EditorAutoNormalizeOnSave),
+            )
+            .on_hover_text(tr(locale, TextKey::TipAutoNormalizeOnSave));
+
             let save_btn = egui::Button::new(
                 egui::RichText::new(tr(locale, TextKey::EditorSaveAndApply))
                     .strong()
@@ -1030,6 +1055,20 @@ fn draw_editor_ui(
                 .on_hover_text(tr(locale, TextKey::TipSaveAndApply))
                 .clicked()
             {
+                if state.auto_normalize_on_save {
+                    let pixel_art = state.project.config.pixel_art;
+                    let max_dim = state.max_output_dim;
+                    for m in Mood::ALL {
+                        let list = &mut state.project.mood_frames[m.index()];
+                        if !list.is_empty() {
+                            let raw: Vec<RgbaImage> =
+                                list.iter().map(|f| f.processed.clone()).collect();
+                            let aligned = auto_trim_and_align(&raw, max_dim, pixel_art);
+                            *list = aligned.into_iter().map(EditableFrame::from_image).collect();
+                        }
+                    }
+                    state.mark_all_dirty();
+                }
                 match state.project.save_atomic(&opts.skins_root) {
                     Ok(saved_id) => {
                         state.last_saved_id = Some(saved_id.clone());
@@ -1071,33 +1110,66 @@ fn draw_editor_ui(
         ui.add_space(2.0);
     });
 
+    // Welcome / Start Picker Screen when opened without a target skin
+    if state.show_welcome {
+        draw_welcome_screen(ctx, state, opts, locale);
+        return;
+    }
+
     // Left Panel: Step 1 - Pick Action & Add Images
     egui::SidePanel::left("slots_panel")
-        .default_width(195.0)
+        .default_width(210.0)
         .resizable(false)
         .show(ctx, |ui| {
             ui.heading(tr(locale, TextKey::EditorStep1Title));
+            ui.label(
+                egui::RichText::new(tr(locale, TextKey::EditorRequiredHint))
+                    .small()
+                    .color(Color32::from_gray(165)),
+            );
             ui.separator();
 
             for mood in Mood::ALL {
                 let count = state.project.mood_frames[mood.index()].len();
-                let label = format!("{}  ({count})", mood_label(locale, mood));
+                let is_required = mood == Mood::Typing;
+                let check = if count > 0 { "✓ " } else { "   " };
+                let label = format!("{check}{}  ({count})", mood_label(locale, mood));
                 let selected = state.selected_slot == SelectedSlot::Mood(mood);
-                if ui
-                    .selectable_label(selected, label)
-                    .on_hover_text(mood_tip(locale, mood))
-                    .clicked()
-                {
-                    state.selected_slot = SelectedSlot::Mood(mood);
-                    state.selected_frame = 0;
-                    state.bg_undo_pushed_for_burst = false;
-                    state.mark_all_dirty();
-                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(selected, label)
+                        .on_hover_text(mood_tip(locale, mood))
+                        .clicked()
+                    {
+                        state.selected_slot = SelectedSlot::Mood(mood);
+                        state.selected_frame = 0;
+                        state.canvas_zoom = 1.0;
+                        state.canvas_pan = Vec2::ZERO;
+                        state.bg_undo_pushed_for_burst = false;
+                        state.mark_all_dirty();
+                    }
+                    if is_required {
+                        ui.colored_label(
+                            Color32::from_rgb(255, 190, 92),
+                            egui::RichText::new(tr(locale, TextKey::EditorBadgeRequired)).small(),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new(tr(locale, TextKey::EditorBadgeOptional))
+                                .small()
+                                .color(Color32::from_gray(135)),
+                        );
+                    }
+                });
             }
 
             ui.separator();
             let tray_count = usize::from(state.project.tray_frame.is_some());
-            let tray_label = format!("{}  ({tray_count})", tr(locale, TextKey::EditorSlotTray));
+            let tray_check = if tray_count > 0 { "✓ " } else { "   " };
+            let tray_label = format!(
+                "{tray_check}{}  ({tray_count})",
+                tr(locale, TextKey::EditorSlotTray)
+            );
             if ui
                 .selectable_label(state.selected_slot == SelectedSlot::Tray, tray_label)
                 .on_hover_text(tr(locale, TextKey::TipSlotTray))
@@ -1105,6 +1177,8 @@ fn draw_editor_ui(
             {
                 state.selected_slot = SelectedSlot::Tray;
                 state.selected_frame = 0;
+                state.canvas_zoom = 1.0;
+                state.canvas_pan = Vec2::ZERO;
                 state.bg_undo_pushed_for_burst = false;
                 state.mark_all_dirty();
             }
@@ -1159,8 +1233,26 @@ fn draw_editor_ui(
                         .corner_radius(CornerRadius::same(6))
                         .inner_margin(4.0);
                     frame.show(ui, |ui| {
-                        ui.image((tex.id(), Vec2::new(196.0, 196.0)));
+                        let img_resp = ui.image((tex.id(), Vec2::new(196.0, 196.0)));
+                        // Dashed standard-size guide box matching desktop visual target
+                        let guide = Rect::from_center_size(
+                            Pos2::new(img_resp.rect.center().x, img_resp.rect.bottom() - 72.0),
+                            Vec2::new(132.0, 132.0),
+                        );
+                        draw_dashed_rect(
+                            ui.painter(),
+                            guide,
+                            Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(120, 190, 255, 130),
+                            ),
+                        );
                     });
+                    ui.label(
+                        egui::RichText::new(tr(locale, TextKey::EditorSizeGuideLabel))
+                            .small()
+                            .color(Color32::from_gray(150)),
+                    );
                 });
             }
             ui.add_space(4.0);
@@ -1442,6 +1534,17 @@ fn draw_editor_ui(
             {
                 state.reset_current_frame();
             }
+            ui.separator();
+            ui.label(egui::RichText::new(format!("{:.0}%", state.canvas_zoom * 100.0)).small())
+                .on_hover_text(tr(locale, TextKey::TipZoomPan));
+            if ui
+                .small_button(tr(locale, TextKey::EditorZoomReset))
+                .on_hover_text(tr(locale, TextKey::TipZoomPan))
+                .clicked()
+            {
+                state.canvas_zoom = 1.0;
+                state.canvas_pan = Vec2::ZERO;
+            }
         });
 
         // Active tool guidance banner
@@ -1474,14 +1577,33 @@ fn draw_editor_ui(
             state.brush_stroke_active = false;
         }
 
+        // Mouse wheel zoom + pan (middle/right drag or Space + left drag)
+        if response.hovered() {
+            let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.1 {
+                let factor = (1.0 + scroll * 0.0025).clamp(0.75, 1.35);
+                state.canvas_zoom = (state.canvas_zoom * factor).clamp(0.5, 6.0);
+            }
+        }
+        let space_down = ctx.input(|i| i.key_down(EguiKey::Space));
+        let is_panning = response.dragged_by(egui::PointerButton::Middle)
+            || response.dragged_by(egui::PointerButton::Secondary)
+            || (space_down && response.dragged_by(egui::PointerButton::Primary));
+        if is_panning {
+            state.canvas_pan += response.drag_delta();
+        }
+
         if let (Some(tex), Some(frame)) = (state.canvas_tex.as_ref(), state.selected_frame_ref()) {
             let iw = frame.processed.width() as f32;
             let ih = frame.processed.height() as f32;
-            let fit =
+            let base_fit =
                 (canvas_rect.width() / iw.max(1.0)).min(canvas_rect.height() / ih.max(1.0)) * 0.92;
+            let fit = base_fit * state.canvas_zoom;
             let draw_size = Vec2::new(iw * fit, ih * fit);
-            let img_rect = Rect::from_center_size(canvas_rect.center(), draw_size);
-            ui.painter().image(
+            let img_rect =
+                Rect::from_center_size(canvas_rect.center() + state.canvas_pan, draw_size);
+            let clipped = ui.painter().with_clip_rect(canvas_rect);
+            clipped.image(
                 tex.id(),
                 img_rect,
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
@@ -1489,60 +1611,63 @@ fn draw_editor_ui(
             );
 
             // Live brush radius cursor preview
-            if matches!(state.canvas_tool, CanvasTool::Erase | CanvasTool::Restore) {
+            if !space_down && matches!(state.canvas_tool, CanvasTool::Erase | CanvasTool::Restore) {
                 if let Some(hover) = response.hover_pos() {
-                    if img_rect.contains(hover) {
+                    if canvas_rect.contains(hover) {
                         let screen_r = (state.brush_size as f32 * fit).max(3.0);
                         let color = if state.canvas_tool == CanvasTool::Erase {
                             Color32::from_rgba_unmultiplied(255, 110, 110, 210)
                         } else {
                             Color32::from_rgba_unmultiplied(110, 230, 140, 210)
                         };
-                        ui.painter()
-                            .circle_stroke(hover, screen_r, Stroke::new(1.5_f32, color));
+                        clipped.circle_stroke(hover, screen_r, Stroke::new(1.5_f32, color));
                     }
                 }
             }
 
-            // Canvas tool interactions
-            if let Some(pointer) = response.interact_pointer_pos() {
-                if img_rect.contains(pointer) {
-                    let u = ((pointer.x - img_rect.left()) / img_rect.width()).clamp(0.0, 0.999);
-                    let v = ((pointer.y - img_rect.top()) / img_rect.height()).clamp(0.0, 0.999);
-                    let px = (u * iw) as i32;
-                    let py = (v * ih) as i32;
+            // Canvas tool interactions (skip when panning)
+            if !is_panning && !space_down {
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    if canvas_rect.contains(pointer) && img_rect.contains(pointer) {
+                        let u =
+                            ((pointer.x - img_rect.left()) / img_rect.width()).clamp(0.0, 0.999);
+                        let v =
+                            ((pointer.y - img_rect.top()) / img_rect.height()).clamp(0.0, 0.999);
+                        let px = (u * iw) as i32;
+                        let py = (v * ih) as i32;
 
-                    match state.canvas_tool {
-                        CanvasTool::PickColor if response.clicked() => {
-                            let rgb = frame.original.get_pixel(px as u32, py as u32).0;
-                            state.bg_params.target_color = Some([rgb[0], rgb[1], rgb[2]]);
-                            state.bg_params.seed_points = vec![(px as u32, py as u32)];
-                            state.canvas_tool = CanvasTool::None;
-                            state.schedule_live_bg_preview();
-                        }
-                        CanvasTool::MagicWand if response.clicked() => {
-                            state.push_undo();
-                            let tol = state.bg_params.tolerance;
-                            if let Some(f) = state.selected_frame_mut() {
-                                flood_erase_at(&mut f.processed, px as u32, py as u32, tol);
-                                state.mark_all_dirty();
+                        match state.canvas_tool {
+                            CanvasTool::PickColor if response.clicked() => {
+                                let rgb = frame.original.get_pixel(px as u32, py as u32).0;
+                                state.bg_params.target_color = Some([rgb[0], rgb[1], rgb[2]]);
+                                state.bg_params.seed_points = vec![(px as u32, py as u32)];
+                                state.canvas_tool = CanvasTool::None;
+                                state.schedule_live_bg_preview();
                             }
-                        }
-                        CanvasTool::Erase | CanvasTool::Restore
-                            if response.dragged() || response.clicked() =>
-                        {
-                            if !state.brush_stroke_active {
+                            CanvasTool::MagicWand if response.clicked() => {
                                 state.push_undo();
-                                state.brush_stroke_active = true;
+                                let tol = state.bg_params.tolerance;
+                                if let Some(f) = state.selected_frame_mut() {
+                                    flood_erase_at(&mut f.processed, px as u32, py as u32, tol);
+                                    state.mark_all_dirty();
+                                }
                             }
-                            let erase = state.canvas_tool == CanvasTool::Erase;
-                            let r = state.brush_size;
-                            if let Some(f) = state.selected_frame_mut() {
-                                apply_brush(&mut f.processed, &f.original, px, py, r, erase);
-                                state.mark_all_dirty();
+                            CanvasTool::Erase | CanvasTool::Restore
+                                if response.dragged() || response.clicked() =>
+                            {
+                                if !state.brush_stroke_active {
+                                    state.push_undo();
+                                    state.brush_stroke_active = true;
+                                }
+                                let erase = state.canvas_tool == CanvasTool::Erase;
+                                let r = state.brush_size;
+                                if let Some(f) = state.selected_frame_mut() {
+                                    apply_brush(&mut f.processed, &f.original, px, py, r, erase);
+                                    state.mark_all_dirty();
+                                }
                             }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
             }
@@ -1920,6 +2045,169 @@ fn draw_spritify_tab(ui: &mut egui::Ui, state: &mut EditorState, locale: Locale)
             .response
             .on_hover_text(tr(locale, TextKey::TipMaxOutputSize));
     });
+}
+
+fn draw_welcome_screen(
+    ctx: &Context,
+    state: &mut EditorState,
+    opts: &EditorLaunchOptions,
+    locale: Locale,
+) {
+    egui::CentralPanel::default().show(ctx, |ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space(64.0);
+            ui.heading(
+                egui::RichText::new(tr(locale, TextKey::EditorWelcomeTitle))
+                    .size(26.0)
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(tr(locale, TextKey::EditorWelcomeSubtitle))
+                    .size(15.0)
+                    .color(Color32::from_gray(185)),
+            );
+            ui.add_space(28.0);
+
+            ui.allocate_ui(Vec2::new(720.0, 220.0), |ui| {
+                ui.columns(3, |cols| {
+                    // Card 1: New Skin
+                    let card_frame = egui::Frame::NONE
+                        .fill(Color32::from_gray(38))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_gray(75)))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(16.0);
+                    card_frame.show(&mut cols[0], |ui| {
+                        ui.set_min_height(150.0);
+                        ui.heading(tr(locale, TextKey::EditorWelcomeNewTitle));
+                        ui.add_space(8.0);
+                        ui.label(tr(locale, TextKey::EditorWelcomeNewDesc));
+                        ui.add_space(16.0);
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(tr(locale, TextKey::EditorNewSkin))
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(56, 130, 214))
+                                .min_size(Vec2::new(ui.available_width(), 32.0)),
+                            )
+                            .clicked()
+                        {
+                            state.project = EditorProject::default();
+                            state.selected_slot = SelectedSlot::Mood(Mood::Typing);
+                            state.selected_frame = 0;
+                            state.show_welcome = false;
+                            state.mark_all_dirty();
+                        }
+                    });
+
+                    // Card 2: Import ZIP
+                    card_frame.show(&mut cols[1], |ui| {
+                        ui.set_min_height(150.0);
+                        ui.heading(tr(locale, TextKey::EditorWelcomeZipTitle));
+                        ui.add_space(8.0);
+                        ui.label(tr(locale, TextKey::EditorWelcomeZipDesc));
+                        ui.add_space(16.0);
+                        if ui
+                            .add(
+                                egui::Button::new(tr(locale, TextKey::SkinImportZip))
+                                    .min_size(Vec2::new(ui.available_width(), 32.0)),
+                            )
+                            .clicked()
+                        {
+                            if let Some(zip_path) = rfd::FileDialog::new()
+                                .add_filter("Skin ZIP", &["zip"])
+                                .pick_file()
+                            {
+                                match import_skin_zip(&opts.skins_root, &zip_path) {
+                                    Ok(imported) => {
+                                        state.discovered_skins = discover_skins(&opts.skins_root)
+                                            .into_iter()
+                                            .map(|s| (s.id, s.display_name))
+                                            .collect();
+                                        state.project = EditorProject::load_from_skin(
+                                            &opts.skins_root,
+                                            Some(&imported.id),
+                                        );
+                                        state.selected_frame = 0;
+                                        state.show_welcome = false;
+                                        state.mark_all_dirty();
+                                    }
+                                    Err(err) => {
+                                        state.status_text = Some(err.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                    // Card 3: Edit Existing
+                    card_frame.show(&mut cols[2], |ui| {
+                        ui.set_min_height(150.0);
+                        ui.heading(tr(locale, TextKey::EditorWelcomeExistingTitle));
+                        ui.add_space(8.0);
+                        ui.label(tr(locale, TextKey::EditorWelcomeExistingDesc));
+                        ui.add_space(10.0);
+                        if ui
+                            .add(
+                                egui::Button::new(tr(locale, TextKey::DefaultSkinName))
+                                    .min_size(Vec2::new(ui.available_width(), 26.0)),
+                            )
+                            .clicked()
+                        {
+                            state.project = EditorProject::load_from_skin(&opts.skins_root, None);
+                            state.selected_frame = 0;
+                            state.show_welcome = false;
+                            state.mark_all_dirty();
+                        }
+                        let skins = state.discovered_skins.clone();
+                        for (id, display) in skins.into_iter().take(4) {
+                            if ui
+                                .add(
+                                    egui::Button::new(&display)
+                                        .min_size(Vec2::new(ui.available_width(), 24.0)),
+                                )
+                                .clicked()
+                            {
+                                state.project =
+                                    EditorProject::load_from_skin(&opts.skins_root, Some(&id));
+                                state.selected_frame = 0;
+                                state.show_welcome = false;
+                                state.mark_all_dirty();
+                            }
+                        }
+                    });
+                });
+            });
+        });
+    });
+}
+
+fn draw_dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
+    let dash = 6.0_f32;
+    let gap = 4.0_f32;
+    let corners = [
+        (rect.left_top(), rect.right_top()),
+        (rect.right_top(), rect.right_bottom()),
+        (rect.right_bottom(), rect.left_bottom()),
+        (rect.left_bottom(), rect.left_top()),
+    ];
+    for (a, b) in corners {
+        let vec = b - a;
+        let len = vec.length();
+        if len <= 0.1 {
+            continue;
+        }
+        let dir = vec / len;
+        let mut t = 0.0_f32;
+        while t < len {
+            let t1 = (t + dash).min(len);
+            painter.line_segment([a + dir * t, a + dir * t1], stroke);
+            t += dash + gap;
+        }
+    }
 }
 
 fn draw_checkerboard(painter: &egui::Painter, rect: Rect) {

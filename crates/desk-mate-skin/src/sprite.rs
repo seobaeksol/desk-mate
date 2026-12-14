@@ -41,6 +41,8 @@ pub struct LoadedSkin {
     pub is_built_in: bool,
     pub config: SkinConfig,
     pub sprites: [Vec<SpriteFrame>; 5],
+    /// Reference content dimensions (width, height) used for uniform visual-area scaling.
+    pub reference_size: (u32, u32),
     /// Straight RGBA8 bytes sized `TRAY_ICON_SIZE x TRAY_ICON_SIZE`.
     pub tray_rgba: Vec<u8>,
 }
@@ -140,4 +142,122 @@ pub fn decode_gif_bytes(bytes: &[u8]) -> Result<(Vec<RgbaImage>, Option<f64>), i
         Some((1000.0 / median_ms).clamp(1.0, 60.0).round())
     };
     Ok((images, suggested_fps))
+}
+
+const ALPHA_CONTENT_THRESHOLD: u8 = 10;
+const NORMALIZE_PADDING: u32 = 2;
+
+/// Trims dead transparent margins consistently across moods and returns a reference `(w, h)`.
+///
+/// - When all non-empty frames across all moods share identical dimensions, a single union
+///   bounding box is computed across all moods so relative motion stays exact.
+/// - When frame dimensions vary between moods, each mood uses its own union bounding box.
+pub fn normalize_mood_images(groups: &mut [Vec<RgbaImage>; 5]) -> (u32, u32) {
+    let mut common_dims: Option<(u32, u32)> = None;
+    let mut uniform_dims = true;
+    let mut any = false;
+
+    for group in groups.iter() {
+        for img in group {
+            any = true;
+            let dims = (img.width(), img.height());
+            match common_dims {
+                None => common_dims = Some(dims),
+                Some(d) if d != dims => uniform_dims = false,
+                _ => {}
+            }
+        }
+    }
+
+    if !any {
+        return (440, 440);
+    }
+
+    if uniform_dims {
+        if let Some((w, h)) = common_dims {
+            if let Some((cx, cy, cw, ch)) =
+                union_opaque_bbox(groups.iter().flat_map(|g| g.iter()), w, h)
+            {
+                for group in groups.iter_mut() {
+                    for img in group.iter_mut() {
+                        *img = imageops::crop_imm(img, cx, cy, cw, ch).to_image();
+                    }
+                }
+            }
+        }
+    } else {
+        for group in groups.iter_mut() {
+            let Some(first) = group.first() else {
+                continue;
+            };
+            let (gw, gh) = (first.width(), first.height());
+            let same_in_group = group.iter().all(|im| im.width() == gw && im.height() == gh);
+            if same_in_group {
+                if let Some((cx, cy, cw, ch)) = union_opaque_bbox(group.iter(), gw, gh) {
+                    for img in group.iter_mut() {
+                        *img = imageops::crop_imm(img, cx, cy, cw, ch).to_image();
+                    }
+                }
+            } else {
+                for img in group.iter_mut() {
+                    if let Some((cx, cy, cw, ch)) =
+                        union_opaque_bbox(std::iter::once(&*img), img.width(), img.height())
+                    {
+                        *img = imageops::crop_imm(img, cx, cy, cw, ch).to_image();
+                    }
+                }
+            }
+        }
+    }
+
+    primary_reference_size(groups)
+}
+
+pub fn primary_reference_size(groups: &[Vec<RgbaImage>; 5]) -> (u32, u32) {
+    let pick = groups[Mood::Rest.index()]
+        .first()
+        .or_else(|| groups[Mood::Typing.index()].first())
+        .or_else(|| groups.iter().find_map(|g| g.first()));
+    pick.map(|img| (img.width().max(1), img.height().max(1)))
+        .unwrap_or((440, 440))
+}
+
+fn union_opaque_bbox<'a>(
+    images: impl Iterator<Item = &'a RgbaImage>,
+    img_w: u32,
+    img_h: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut min_x = u32::MAX;
+    let mut min_y = u32::MAX;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut found = false;
+
+    for img in images {
+        for (x, y, px) in img.enumerate_pixels() {
+            if px.0[3] > ALPHA_CONTENT_THRESHOLD {
+                found = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+
+    if !found {
+        return None;
+    }
+
+    let x0 = min_x.saturating_sub(NORMALIZE_PADDING);
+    let y0 = min_y.saturating_sub(NORMALIZE_PADDING);
+    let x1 = (max_x + 1 + NORMALIZE_PADDING).min(img_w);
+    let y1 = (max_y + 1 + NORMALIZE_PADDING).min(img_h);
+    let cw = x1.saturating_sub(x0);
+    let ch = y1.saturating_sub(y0);
+    if cw == 0 || ch == 0 {
+        None
+    } else {
+        Some((x0, y0, cw, ch))
+    }
 }

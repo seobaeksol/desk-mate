@@ -2,14 +2,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use desk_mate_core::Mood;
-use image::ImageReader;
+use image::{ImageReader, RgbaImage};
 use regex::Regex;
 use thiserror::Error;
 
 use crate::builtin::load_built_in;
 use crate::config::{parse_skin_json, SkinConfig};
 use crate::sprite::{
-    decode_gif_bytes, resize_square_rgba, LoadedSkin, SpriteFrame, TRAY_ICON_SIZE,
+    decode_gif_bytes, normalize_mood_images, primary_reference_size, resize_square_rgba,
+    LoadedSkin, SpriteFrame, TRAY_ICON_SIZE,
 };
 
 #[derive(Debug, Error)]
@@ -115,20 +116,50 @@ pub fn load_skin(skins_root: &Path, skin_id: &str) -> LoadedSkin {
     };
 
     let media_files = collect_media_files(&search_dir);
-    let mut sprites: [Vec<SpriteFrame>; 5] = Default::default();
+    let mut raw_moods: [Vec<RgbaImage>; 5] = Default::default();
     let mut any_loaded = false;
 
     for mood in Mood::ALL {
-        let frames = load_mood_frames(&media_files, mood.file_key());
+        let frames = load_mood_images(&media_files, mood.file_key());
         if !frames.is_empty() {
             any_loaded = true;
         }
-        sprites[mood.index()] = frames;
+        raw_moods[mood.index()] = frames;
     }
 
     if !any_loaded {
         return load_built_in();
     }
+
+    // Normalize transparent margins consistently across all custom skins when auto_fit is enabled.
+    let reference_size = if config.auto_fit {
+        normalize_mood_images(&mut raw_moods)
+    } else {
+        primary_reference_size(&raw_moods)
+    };
+
+    let mut sprites: [Vec<SpriteFrame>; 5] = [
+        raw_moods[0]
+            .iter()
+            .map(SpriteFrame::from_rgba_image)
+            .collect(),
+        raw_moods[1]
+            .iter()
+            .map(SpriteFrame::from_rgba_image)
+            .collect(),
+        raw_moods[2]
+            .iter()
+            .map(SpriteFrame::from_rgba_image)
+            .collect(),
+        raw_moods[3]
+            .iter()
+            .map(SpriteFrame::from_rgba_image)
+            .collect(),
+        raw_moods[4]
+            .iter()
+            .map(SpriteFrame::from_rgba_image)
+            .collect(),
+    ];
 
     apply_intra_skin_fallbacks(&mut sprites);
 
@@ -140,6 +171,7 @@ pub fn load_skin(skins_root: &Path, skin_id: &str) -> LoadedSkin {
         is_built_in: false,
         config,
         sprites,
+        reference_size,
         tray_rgba,
     }
 }
@@ -179,7 +211,7 @@ fn collect_media_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn load_mood_frames(files: &[PathBuf], key: &str) -> Vec<SpriteFrame> {
+fn load_mood_images(files: &[PathBuf], key: &str) -> Vec<RgbaImage> {
     let pattern = format!(r"(?i)^{}(?:[_\-]?(\d+))?\.(png|gif)$", regex::escape(key));
     let Ok(re) = Regex::new(&pattern) else {
         return Vec::new();
@@ -223,7 +255,7 @@ fn load_mood_frames(files: &[PathBuf], key: &str) -> Vec<SpriteFrame> {
                             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
                     })
                 {
-                    frames.push(SpriteFrame::from_rgba_image(&img.to_rgba8()));
+                    frames.push(img.to_rgba8());
                 }
             }
         }
@@ -238,7 +270,7 @@ fn load_mood_frames(files: &[PathBuf], key: &str) -> Vec<SpriteFrame> {
             if let Ok(bytes) = fs::read(&path) {
                 if let Ok((decoded, _)) = decode_gif_bytes(&bytes) {
                     if !decoded.is_empty() {
-                        return decoded.iter().map(SpriteFrame::from_rgba_image).collect();
+                        return decoded;
                     }
                 }
             }

@@ -102,40 +102,9 @@ fn execute_post_menu_task(rc: &Rc<RefCell<AppState>>, task: PostMenuTask) {
             let picked = rfd::FileDialog::new()
                 .add_filter("Skin ZIP", &["zip"])
                 .pick_file();
-            let Some(zip_path) = picked else {
-                return;
-            };
-            let (skins_root, locale) = {
-                let Ok(st) = rc.try_borrow() else {
-                    return;
-                };
-                (st.skin_pool.skins_root().clone(), st.locale)
-            };
-            let result = import_skin_zip(&skins_root, &zip_path);
-            let dialog = match result {
-                Ok(imported) => {
-                    if let Ok(mut st) = rc.try_borrow_mut() {
-                        st.skin_pool.invalidate(&imported.id);
-                        let uid = target_uid.or_else(|| st.chars.first().map(|c| c.uid));
-                        if let Some(u) = uid {
-                            st.apply_skin_to(u, &imported.id, true);
-                        }
-                    }
-                    PendingDialog {
-                        title: tr(locale, TextKey::ImportZipSuccessTitle).to_string(),
-                        body: fmt_import_zip_success(locale, &imported.display_name),
-                        is_warning: false,
-                        open_after: None,
-                    }
-                }
-                Err(err) => PendingDialog {
-                    title: tr(locale, TextKey::ImportZipErrorTitle).to_string(),
-                    body: fmt_import_zip_error(locale, &err.to_string()),
-                    is_warning: true,
-                    open_after: None,
-                },
-            };
-            dialog.show();
+            if let Some(zip_path) = picked {
+                import_and_apply_zip(rc, &zip_path, target_uid);
+            }
         }
     }
 }
@@ -278,12 +247,59 @@ fn dispatch_window_event(uid: usize, kind: WindowEventKind) {
         WindowEventKind::RightClick(x, y) => {
             show_character_menu_modal(&rc, uid, x, y);
         }
+        WindowEventKind::DroppedFile(path) => {
+            let is_zip = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            if is_zip {
+                import_and_apply_zip(&rc, &path, Some(uid));
+            }
+        }
         other => {
             if let Ok(mut st) = rc.try_borrow_mut() {
                 st.handle_window_event(uid, other);
             }
         }
     }
+}
+
+fn import_and_apply_zip(
+    rc: &Rc<RefCell<AppState>>,
+    zip_path: &std::path::Path,
+    target_uid: Option<usize>,
+) {
+    let (skins_root, locale) = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        (st.skin_pool.skins_root().clone(), st.locale)
+    };
+    let result = import_skin_zip(&skins_root, zip_path);
+    let dialog = match result {
+        Ok(imported) => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.skin_pool.invalidate(&imported.id);
+                let uid = target_uid.or_else(|| st.chars.first().map(|c| c.uid));
+                if let Some(u) = uid {
+                    st.apply_skin_to(u, &imported.id, true);
+                }
+            }
+            PendingDialog {
+                title: tr(locale, TextKey::ImportZipSuccessTitle).to_string(),
+                body: fmt_import_zip_success(locale, &imported.display_name),
+                is_warning: false,
+                open_after: None,
+            }
+        }
+        Err(err) => PendingDialog {
+            title: tr(locale, TextKey::ImportZipErrorTitle).to_string(),
+            body: fmt_import_zip_error(locale, &err.to_string()),
+            is_warning: true,
+            open_after: None,
+        },
+    };
+    dialog.show();
 }
 
 fn dispatch_host_event(rc: &Rc<RefCell<AppState>>, ev: HostEvent) {
@@ -443,7 +459,32 @@ impl AppState {
                     ch.moved_at = Some(now);
                 }
             }
-            WindowEventKind::RightClick(_, _) => {}
+            WindowEventKind::CtrlWheel(delta) => {
+                let now = self.now();
+                if let Some(ch) = self.chars.iter_mut().find(|c| c.uid == uid) {
+                    if !ch.config.fixed && delta != 0 {
+                        let step = if delta > 0 { 15 } else { -15 };
+                        let next_size = (ch.config.size + step).clamp(60, 500);
+                        if next_size != ch.config.size {
+                            let old_r = ch.window.rect();
+                            ch.config.size = next_size;
+                            let (new_w, new_h) = window_dimensions(next_size, ch.dpi_scale);
+                            // Keep bottom-center anchored while resizing
+                            let new_x = old_r.x + (old_r.width - new_w) / 2;
+                            let new_y = old_r.y + (old_r.height - new_h);
+                            ch.window.set_pos(new_x, new_y);
+                            ch.window.resize(new_w, new_h);
+                            ch.config.origin = Some((new_x, new_y));
+                            ch.moved_at = Some(now);
+                            ch.engine.mark_dirty();
+                            if ch.window.is_visible() {
+                                ch.draw();
+                            }
+                        }
+                    }
+                }
+            }
+            WindowEventKind::RightClick(_, _) | WindowEventKind::DroppedFile(_) => {}
             WindowEventKind::CloseRequested => {
                 if self.chars.len() <= 1 {
                     self.quit();
@@ -888,7 +929,6 @@ impl AppState {
 
         let size_keys = [
             TextKey::SizeTiny,
-            TextKey::SizeSmallish,
             TextKey::SizeSmall,
             TextKey::SizeNormal,
             TextKey::SizeLarge,

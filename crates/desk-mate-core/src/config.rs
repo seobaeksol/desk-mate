@@ -9,7 +9,7 @@ pub const MAX_INSTANCES: usize = 12;
 pub const DEFAULT_SIZE: i32 = 220;
 pub const DEFAULT_REST_MS: u32 = 800;
 
-pub const SIZE_PRESETS: [i32; 6] = [80, 110, 150, 220, 300, 400];
+pub const SIZE_PRESETS: [i32; 5] = [90, 145, 220, 300, 400];
 pub const REST_MS_PRESETS: [u32; 4] = [500, 800, 1500, 3000];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
