@@ -91,8 +91,8 @@ Have your own drawing, sprite sheet, or animated GIF? Open the built-in **Skin E
 
 Download from the GitHub Releases page:
 
-- **Windows Installer (recommended)**: `desk-mate-v1.1.0-x64.msi` — Per-user install to `%LOCALAPPDATA%\Programs\Desk Mate\` with a Start Menu shortcut and automatic upgrades (no admin prompt required).
-- **Portable Archive**: `desk-mate-v1.1.0-win64.zip` — Extract anywhere and run `desk-mate.exe` directly.
+- **Windows Installer (recommended)**: `desk-mate-v1.1.1-x64.msi` — Per-user install to `%LOCALAPPDATA%\Programs\Desk Mate\` with a Start Menu shortcut and automatic upgrades (no admin prompt required).
+- **Portable Archive**: `desk-mate-v1.1.1-win64.zip` — Extract anywhere and run `desk-mate.exe` directly.
 
 > **Note**: Because this open-source release is not code-signed, Windows SmartScreen may show a warning on first run. Click **More info → Run anyway** to launch.
 
@@ -137,7 +137,7 @@ cargo build --release
 # Run built-in self-test
 .\target\release\desk-mate.exe --self-test
 
-# Create portable release archive (dist/desk-mate-v1.1.0-win64.zip)
+# Create portable release archive (dist/desk-mate-v1.1.1-win64.zip)
 pwsh -File scripts/package.ps1
 
 # Build Windows MSI installer (requires WiX 5 CLI)

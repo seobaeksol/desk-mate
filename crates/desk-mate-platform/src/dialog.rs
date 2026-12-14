@@ -2,7 +2,8 @@ use std::path::Path;
 
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, SW_SHOWNORMAL,
+    MessageBoxW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
+    SW_SHOWNORMAL,
 };
 
 use crate::to_wide;
@@ -15,7 +16,7 @@ pub fn show_info_dialog(title: &str, body: &str) {
             std::ptr::null_mut(),
             b.as_ptr(),
             t.as_ptr(),
-            MB_OK | MB_ICONINFORMATION,
+            MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST,
         );
     }
 }
@@ -28,7 +29,7 @@ pub fn show_warning_dialog(title: &str, body: &str) {
             std::ptr::null_mut(),
             b.as_ptr(),
             t.as_ptr(),
-            MB_OK | MB_ICONWARNING,
+            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
         );
     }
 }

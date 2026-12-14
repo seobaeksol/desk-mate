@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Once;
 
 use desk_mate_core::Rect;
@@ -32,7 +33,7 @@ pub enum WindowEventKind {
     CloseRequested,
 }
 
-pub type WindowEventCallback = Box<dyn FnMut(usize, WindowEventKind)>;
+pub type WindowEventCallback = Box<dyn Fn(usize, WindowEventKind)>;
 
 struct WindowUserData {
     id: usize,
@@ -40,12 +41,13 @@ struct WindowUserData {
 }
 
 thread_local! {
-    static WINDOW_HANDLER: RefCell<Option<WindowEventCallback>> = const { RefCell::new(None) };
+    static WINDOW_HANDLER: RefCell<Option<Rc<dyn Fn(usize, WindowEventKind)>>> =
+        const { RefCell::new(None) };
 }
 
 pub fn set_window_event_handler(cb: WindowEventCallback) {
     WINDOW_HANDLER.with(|cell| {
-        *cell.borrow_mut() = Some(cb);
+        *cell.borrow_mut() = Some(Rc::from(cb));
     });
 }
 
@@ -56,13 +58,10 @@ pub fn clear_window_event_handler() {
 }
 
 fn emit_window_event(id: usize, kind: WindowEventKind) {
-    WINDOW_HANDLER.with(|cell| {
-        if let Ok(mut guard) = cell.try_borrow_mut() {
-            if let Some(ref mut cb) = *guard {
-                cb(id, kind);
-            }
-        }
-    });
+    let cb = WINDOW_HANDLER.with(|cell| cell.borrow().clone());
+    if let Some(cb) = cb {
+        cb(id, kind);
+    }
 }
 
 static REGISTER_CLASS: Once = Once::new();
@@ -139,16 +138,20 @@ unsafe extern "system" fn wnd_proc(
             }
             WM_DROPFILES => {
                 let hdrop = wparam as HDROP;
+                let mut dropped: Option<PathBuf> = None;
                 let len = DragQueryFileW(hdrop, 0, std::ptr::null_mut(), 0);
                 if len > 0 {
                     let mut buf = vec![0u16; (len + 1) as usize];
                     let copied = DragQueryFileW(hdrop, 0, buf.as_mut_ptr(), len + 1);
                     if copied > 0 {
                         let s = String::from_utf16_lossy(&buf[..copied as usize]);
-                        emit_window_event(data.id, WindowEventKind::DroppedFile(PathBuf::from(s)));
+                        dropped = Some(PathBuf::from(s));
                     }
                 }
                 DragFinish(hdrop);
+                if let Some(path) = dropped {
+                    emit_window_event(data.id, WindowEventKind::DroppedFile(path));
+                }
                 0
             }
             WM_CLOSE => {
@@ -355,5 +358,27 @@ impl Drop for LayeredWindow {
                 DestroyWindow(self.hwnd);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reentrant_window_events_are_not_dropped() {
+        let log: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let log_cb = log.clone();
+        set_window_event_handler(Box::new(move |id, kind| {
+            log_cb.borrow_mut().push(id);
+            if matches!(kind, WindowEventKind::DroppedFile(_)) {
+                emit_window_event(2, WindowEventKind::RightClick(10, 20));
+            }
+        }));
+
+        emit_window_event(1, WindowEventKind::DroppedFile(PathBuf::from("skin.zip")));
+        clear_window_event_handler();
+
+        assert_eq!(*log.borrow(), vec![1, 2]);
     }
 }

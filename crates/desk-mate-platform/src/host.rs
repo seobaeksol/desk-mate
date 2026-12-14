@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 use std::sync::Once;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -7,14 +8,15 @@ use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    KillTimer, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, HWND_MESSAGE, MSG,
-    WM_APP, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage,
+    HWND_MESSAGE, MSG, WM_APP, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 
 use crate::to_wide;
 
 pub const WM_APP_TRAY: u32 = WM_APP + 1;
 pub const WM_APP_BRING_BACK: u32 = WM_APP + 2;
+pub const WM_APP_DEFERRED: u32 = WM_APP + 3;
 
 const TIMER_ID: usize = 1;
 const CLASS_NAME: &str = "DeskMateMessageHost";
@@ -25,11 +27,12 @@ pub enum HostEvent {
     TrayRightClick(i32, i32),
     TrayDoubleClick,
     BringAllBack,
+    Deferred,
     Ipc { tag: u32, payload: String },
 }
 
 thread_local! {
-    static HOST_HANDLER: RefCell<Option<Box<dyn FnMut(HostEvent)>>> = RefCell::new(None);
+    static HOST_HANDLER: RefCell<Option<Rc<dyn Fn(HostEvent)>>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn host_wnd_proc(
@@ -40,13 +43,10 @@ unsafe extern "system" fn host_wnd_proc(
 ) -> LRESULT {
     let handled = catch_unwind(AssertUnwindSafe(|| {
         let dispatch = |ev: HostEvent| {
-            HOST_HANDLER.with(|cell| {
-                if let Ok(mut guard) = cell.try_borrow_mut() {
-                    if let Some(ref mut cb) = *guard {
-                        cb(ev);
-                    }
-                }
-            });
+            let cb = HOST_HANDLER.with(|cell| cell.borrow().clone());
+            if let Some(cb) = cb {
+                cb(ev);
+            }
         };
 
         match msg {
@@ -70,6 +70,10 @@ unsafe extern "system" fn host_wnd_proc(
             }
             WM_APP_BRING_BACK => {
                 dispatch(HostEvent::BringAllBack);
+                true
+            }
+            WM_APP_DEFERRED => {
+                dispatch(HostEvent::Deferred);
                 true
             }
             WM_COPYDATA => {
@@ -156,10 +160,16 @@ impl MessageHost {
         WM_APP_TRAY
     }
 
-    pub fn set_handler(&self, handler: Box<dyn FnMut(HostEvent)>) {
+    pub fn set_handler(&self, handler: Box<dyn Fn(HostEvent)>) {
         HOST_HANDLER.with(|cell| {
-            *cell.borrow_mut() = Some(handler);
+            *cell.borrow_mut() = Some(Rc::from(handler));
         });
+    }
+
+    pub fn post_deferred(&self) {
+        unsafe {
+            PostMessageW(self.hwnd, WM_APP_DEFERRED, 0, 0);
+        }
     }
 
     pub fn request_quit() {

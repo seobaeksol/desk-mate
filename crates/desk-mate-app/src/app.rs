@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
@@ -103,7 +103,7 @@ fn execute_post_menu_task(rc: &Rc<RefCell<AppState>>, task: PostMenuTask) {
                 .add_filter("Skin ZIP", &["zip"])
                 .pick_file();
             if let Some(zip_path) = picked {
-                import_and_apply_zip(rc, &zip_path, target_uid);
+                import_and_apply_zip(rc, &zip_path, target_uid, true);
             }
         }
     }
@@ -142,6 +142,7 @@ struct AppState {
     last_tick: f64,
     host: MessageHost,
     tray: TrayIcon,
+    pending_drops: VecDeque<(usize, PathBuf)>,
     _key_hook: Option<GlobalKeyHook>,
     _wake_listener: Option<WakeListener>,
     _guard: SingleInstanceGuard,
@@ -205,6 +206,7 @@ pub fn start(guard: SingleInstanceGuard) {
         last_tick: 0.0,
         host,
         tray,
+        pending_drops: VecDeque::new(),
         _key_hook: key_hook,
         _wake_listener: wake_listener,
         _guard: guard,
@@ -253,7 +255,10 @@ fn dispatch_window_event(uid: usize, kind: WindowEventKind) {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
             if is_zip {
-                import_and_apply_zip(&rc, &path, Some(uid));
+                if let Ok(mut st) = rc.try_borrow_mut() {
+                    st.pending_drops.push_back((uid, path));
+                    st.host.post_deferred();
+                }
             }
         }
         other => {
@@ -268,6 +273,7 @@ fn import_and_apply_zip(
     rc: &Rc<RefCell<AppState>>,
     zip_path: &std::path::Path,
     target_uid: Option<usize>,
+    show_success_modal: bool,
 ) {
     let (skins_root, locale) = {
         let Ok(st) = rc.try_borrow() else {
@@ -278,34 +284,54 @@ fn import_and_apply_zip(
     let result = import_skin_zip(&skins_root, zip_path);
     let dialog = match result {
         Ok(imported) => {
+            let title = tr(locale, TextKey::ImportZipSuccessTitle).to_string();
+            let body = fmt_import_zip_success(locale, &imported.display_name);
             if let Ok(mut st) = rc.try_borrow_mut() {
                 st.skin_pool.invalidate(&imported.id);
                 let uid = target_uid.or_else(|| st.chars.first().map(|c| c.uid));
                 if let Some(u) = uid {
                     st.apply_skin_to(u, &imported.id, true);
                 }
+                if !show_success_modal {
+                    st.tray.show_balloon(&title, &body, 2500);
+                }
             }
-            PendingDialog {
-                title: tr(locale, TextKey::ImportZipSuccessTitle).to_string(),
-                body: fmt_import_zip_success(locale, &imported.display_name),
-                is_warning: false,
-                open_after: None,
+            if show_success_modal {
+                Some(PendingDialog {
+                    title,
+                    body,
+                    is_warning: false,
+                    open_after: None,
+                })
+            } else {
+                None
             }
         }
-        Err(err) => PendingDialog {
+        Err(err) => Some(PendingDialog {
             title: tr(locale, TextKey::ImportZipErrorTitle).to_string(),
             body: fmt_import_zip_error(locale, &err.to_string()),
             is_warning: true,
             open_after: None,
-        },
+        }),
     };
-    dialog.show();
+    if let Some(d) = dialog {
+        d.show();
+    }
 }
 
 fn dispatch_host_event(rc: &Rc<RefCell<AppState>>, ev: HostEvent) {
     match ev {
         HostEvent::TrayRightClick(x, y) => {
             show_tray_menu_modal(rc, x, y);
+        }
+        HostEvent::Deferred => {
+            while let Some((uid, zip_path)) = rc
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut st| st.pending_drops.pop_front())
+            {
+                import_and_apply_zip(rc, &zip_path, Some(uid), false);
+            }
         }
         other => {
             let dialog = if let Ok(mut st) = rc.try_borrow_mut() {
@@ -498,7 +524,7 @@ impl AppState {
     fn handle_host_event(&mut self, ev: HostEvent) -> Option<PendingDialog> {
         match ev {
             HostEvent::Tick => self.handle_tick(),
-            HostEvent::TrayRightClick(_, _) => {}
+            HostEvent::TrayRightClick(_, _) | HostEvent::Deferred => {}
             HostEvent::TrayDoubleClick => self.bring_all_back(false),
             HostEvent::BringAllBack => self.bring_all_back(true),
             HostEvent::Ipc { tag, payload } => match tag {

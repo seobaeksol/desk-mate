@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-14
+
+### Fixed
+- Fixed character window interaction (right-click, dragging, `Ctrl + Mouse Wheel`) becoming unresponsive after drag-and-drop `.zip` skin import by releasing `RefCell` handler borrows before invoking callbacks (`Rc<dyn Fn>`), calling `DragFinish(hdrop)` immediately in `WM_DROPFILES`, deferring drop import via `WM_APP_DEFERRED`, and replacing the blocking drop-success `MessageBoxW` with a non-blocking tray balloon notification.
+- Added `MB_SETFOREGROUND | MB_TOPMOST` to `MessageBoxW` dialogs so warning and info popups never hide behind Windows Explorer or other windows.
+
+### Added
+- Added MIT-licensed original sample custom skins (`examples/skins/mochi_pup.zip`, `examples/skins/pixel_frog.zip`) and README showcase visuals (`docs/assets/showcase_multi_character.gif`, `docs/assets/showcase_bg_removal.png`).
+
 ## [1.1.0] - 2026-12-14
 
 ### Added
