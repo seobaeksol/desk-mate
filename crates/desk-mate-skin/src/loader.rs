@@ -195,7 +195,10 @@ fn load_mood_frames(files: &[PathBuf], key: &str) -> Vec<SpriteFrame> {
             .get(1)
             .and_then(|m| m.as_str().parse::<i64>().ok())
             .unwrap_or(-1);
-        let ext = caps.get(2).map(|m| m.as_str().to_ascii_lowercase()).unwrap_or_default();
+        let ext = caps
+            .get(2)
+            .map(|m| m.as_str().to_ascii_lowercase())
+            .unwrap_or_default();
         if ext == "png" {
             png_matches.push((order, name.to_lowercase(), path.clone()));
         } else {
@@ -211,7 +214,10 @@ fn load_mood_frames(files: &[PathBuf], key: &str) -> Vec<SpriteFrame> {
             if let Ok(bytes) = fs::read(&path) {
                 if let Ok(img) = ImageReader::new(std::io::Cursor::new(bytes))
                     .with_guessed_format()
-                    .and_then(|r| r.decode().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
+                    .and_then(|r| {
+                        r.decode()
+                            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+                    })
                 {
                     frames.push(SpriteFrame::from_rgba_image(&img.to_rgba8()));
                 }
@@ -228,10 +234,7 @@ fn load_mood_frames(files: &[PathBuf], key: &str) -> Vec<SpriteFrame> {
             if let Ok(bytes) = fs::read(&path) {
                 if let Ok((decoded, _)) = decode_gif_bytes(&bytes) {
                     if !decoded.is_empty() {
-                        return decoded
-                            .iter()
-                            .map(SpriteFrame::from_rgba_image)
-                            .collect();
+                        return decoded.iter().map(SpriteFrame::from_rgba_image).collect();
                     }
                 }
             }
@@ -290,7 +293,10 @@ fn load_tray_rgba(
         if let Ok(bytes) = fs::read(&candidate) {
             if let Ok(img) = ImageReader::new(std::io::Cursor::new(bytes))
                 .with_guessed_format()
-                .and_then(|r| r.decode().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
+                .and_then(|r| {
+                    r.decode()
+                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+                })
             {
                 return resize_square_rgba(&img.to_rgba8(), TRAY_ICON_SIZE, pixel_art);
             }

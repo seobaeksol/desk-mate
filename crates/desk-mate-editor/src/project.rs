@@ -73,12 +73,8 @@ impl EditorProject {
                 .map(|f| EditableFrame::from_image(f.to_rgba_image()))
                 .collect();
         }
-        let tray_frame = RgbaImage::from_raw(
-            TRAY_ICON_SIZE,
-            TRAY_ICON_SIZE,
-            loaded.tray_rgba,
-        )
-        .map(EditableFrame::from_image);
+        let tray_frame = RgbaImage::from_raw(TRAY_ICON_SIZE, TRAY_ICON_SIZE, loaded.tray_rgba)
+            .map(EditableFrame::from_image);
 
         let id = if loaded.is_built_in {
             "my_character".to_string()
@@ -204,11 +200,20 @@ impl EditorProject {
             .tray_frame
             .as_ref()
             .map(|f| &f.processed)
-            .or_else(|| self.mood_frames[Mood::Rest.index()].first().map(|f| &f.processed))
-            .or_else(|| self.mood_frames[Mood::Typing.index()].first().map(|f| &f.processed));
+            .or_else(|| {
+                self.mood_frames[Mood::Rest.index()]
+                    .first()
+                    .map(|f| &f.processed)
+            })
+            .or_else(|| {
+                self.mood_frames[Mood::Typing.index()]
+                    .first()
+                    .map(|f| &f.processed)
+            });
         if let Some(src) = tray_src {
             let tray_bytes = resize_square_rgba(src, TRAY_ICON_SIZE, self.config.pixel_art);
-            if let Some(tray_img) = RgbaImage::from_raw(TRAY_ICON_SIZE, TRAY_ICON_SIZE, tray_bytes) {
+            if let Some(tray_img) = RgbaImage::from_raw(TRAY_ICON_SIZE, TRAY_ICON_SIZE, tray_bytes)
+            {
                 tray_img.save(tmp_dir.join("tray.png"))?;
             }
         }

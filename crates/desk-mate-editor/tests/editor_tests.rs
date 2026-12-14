@@ -102,9 +102,11 @@ fn atomic_save_roundtrips_with_skin_loader() {
     let mut proj = EditorProject::default();
     proj.skin_id = "bad/name*test".into();
     proj.config.name = Some("Saved Demo".into());
-    proj.mood_frames[Mood::Typing.index()].push(EditableFrame::from_image(
-        RgbaImage::from_pixel(32, 32, Rgba([80, 180, 240, 255])),
-    ));
+    proj.mood_frames[Mood::Typing.index()].push(EditableFrame::from_image(RgbaImage::from_pixel(
+        32,
+        32,
+        Rgba([80, 180, 240, 255]),
+    )));
 
     let saved_id = proj.save_atomic(&root).expect("save atomic");
     assert!(!saved_id.contains('/'));

@@ -14,6 +14,10 @@ version = "1.0.0"
 edition = "2021"
 license = "MIT"
 authors = ["Desk Mate Contributors"]
+description = "A lightweight, privacy-first Windows desktop typing companion written in Rust with an integrated GUI skin editor."
+readme = "README.md"
+keywords = ["desktop-companion", "typing", "windows", "skins", "rust"]
+categories = ["gui", "multimedia"]
 
 [workspace.dependencies]
 serde = { version = "1.0.228", features = ["derive"] }

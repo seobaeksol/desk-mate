@@ -6,7 +6,9 @@ use image::{imageops, RgbaImage};
 
 use crate::config::SkinConfig;
 use crate::loader::SkinError;
-use crate::sprite::{decode_gif_bytes, resize_square_rgba, LoadedSkin, SpriteFrame, TRAY_ICON_SIZE};
+use crate::sprite::{
+    decode_gif_bytes, resize_square_rgba, LoadedSkin, SpriteFrame, TRAY_ICON_SIZE,
+};
 
 const REST_GIF: &[u8] = include_bytes!("../assets/default_skin/rest.gif");
 const TYPE_GIF: &[u8] = include_bytes!("../assets/default_skin/type.gif");
@@ -109,7 +111,10 @@ pub fn export_built_in_template(skins_root: &Path) -> Result<PathBuf, SkinError>
 
 fn decode_embedded_gif(bytes: &[u8]) -> (Vec<RgbaImage>, Option<f64>) {
     let (frames, fps) = decode_gif_bytes(bytes).expect("embedded default skin GIF must decode");
-    assert!(!frames.is_empty(), "embedded default skin GIF has no frames");
+    assert!(
+        !frames.is_empty(),
+        "embedded default skin GIF has no frames"
+    );
     (frames, fps)
 }
 

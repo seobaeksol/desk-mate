@@ -153,10 +153,7 @@ struct EditorState {
 
 impl EditorState {
     fn new(opts: &EditorLaunchOptions) -> Self {
-        let project = EditorProject::load_from_skin(
-            &opts.skins_root,
-            opts.initial_skin.as_deref(),
-        );
+        let project = EditorProject::load_from_skin(&opts.skins_root, opts.initial_skin.as_deref());
         let preview_skin = project.to_preview_skin();
         let (bg_tx, bg_rx) = mpsc::channel();
         let now = Instant::now();
@@ -303,7 +300,9 @@ impl EditorState {
 
     fn selected_frame_mut(&mut self) -> Option<&mut EditableFrame> {
         match self.selected_slot {
-            SelectedSlot::Mood(m) => self.project.mood_frames[m.index()].get_mut(self.selected_frame),
+            SelectedSlot::Mood(m) => {
+                self.project.mood_frames[m.index()].get_mut(self.selected_frame)
+            }
             SelectedSlot::Tray => self.project.tray_frame.as_mut(),
         }
     }
@@ -521,7 +520,8 @@ impl EditorState {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let bytes = resize_square_rgba(&f.processed, THUMB_SIZE, self.project.config.pixel_art);
+                let bytes =
+                    resize_square_rgba(&f.processed, THUMB_SIZE, self.project.config.pixel_art);
                 let ci = ColorImage::from_rgba_unmultiplied(
                     [THUMB_SIZE as usize, THUMB_SIZE as usize],
                     &bytes,
@@ -534,7 +534,10 @@ impl EditorState {
     fn active_bg_color(&self) -> [u8; 3] {
         self.bg_params
             .target_color
-            .or_else(|| self.selected_frame_ref().map(|f| sample_corner_color(&f.original)))
+            .or_else(|| {
+                self.selected_frame_ref()
+                    .map(|f| sample_corner_color(&f.original))
+            })
             .unwrap_or([255, 255, 255])
     }
 }
@@ -768,10 +771,11 @@ fn render_editor_frame(gfx: &mut GfxState, state: &mut EditorState, opts: &Edito
     if let Some(tex) = state.preview_tex.as_mut() {
         tex.set(preview_ci, TextureOptions::LINEAR);
     } else {
-        state.preview_tex = Some(
-            gfx.egui_ctx
-                .load_texture("preview", preview_ci, TextureOptions::LINEAR),
-        );
+        state.preview_tex = Some(gfx.egui_ctx.load_texture(
+            "preview",
+            preview_ci,
+            TextureOptions::LINEAR,
+        ));
     }
 
     // Update main canvas texture if dirty
@@ -832,8 +836,13 @@ fn render_editor_frame(gfx: &mut GfxState, state: &mut EditorState, opts: &Edito
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("editor-encoder"),
         });
-    gfx.egui_renderer
-        .update_buffers(&gfx.device, &gfx.queue, &mut encoder, &paint_jobs, &screen_desc);
+    gfx.egui_renderer.update_buffers(
+        &gfx.device,
+        &gfx.queue,
+        &mut encoder,
+        &paint_jobs,
+        &screen_desc,
+    );
 
     {
         let mut rpass = encoder
@@ -952,14 +961,20 @@ fn draw_editor_ui(
             let can_undo = !state.undo_stack.is_empty();
             let can_redo = !state.redo_stack.is_empty();
             if ui
-                .add_enabled(can_undo, egui::Button::new(format!("↩ {}", tr(locale, TextKey::EditorUndo))))
+                .add_enabled(
+                    can_undo,
+                    egui::Button::new(format!("↩ {}", tr(locale, TextKey::EditorUndo))),
+                )
                 .on_hover_text(tr(locale, TextKey::TipUndo))
                 .clicked()
             {
                 state.undo();
             }
             if ui
-                .add_enabled(can_redo, egui::Button::new(format!("↪ {}", tr(locale, TextKey::EditorRedo))))
+                .add_enabled(
+                    can_redo,
+                    egui::Button::new(format!("↪ {}", tr(locale, TextKey::EditorRedo))),
+                )
                 .on_hover_text(tr(locale, TextKey::TipRedo))
                 .clicked()
             {
@@ -1018,7 +1033,8 @@ fn draw_editor_ui(
                 match state.project.save_atomic(&opts.skins_root) {
                     Ok(saved_id) => {
                         state.last_saved_id = Some(saved_id.clone());
-                        state.status_text = Some(tr(locale, TextKey::EditorSavedStatus).to_string());
+                        state.status_text =
+                            Some(tr(locale, TextKey::EditorSavedStatus).to_string());
                         state.discovered_skins = discover_skins(&opts.skins_root)
                             .into_iter()
                             .map(|s| (s.id, s.display_name))
@@ -1104,7 +1120,10 @@ fn draw_editor_ui(
                 .clicked()
             {
                 let picked = rfd::FileDialog::new()
-                    .add_filter("Images / GIF", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
+                    .add_filter(
+                        "Images / GIF",
+                        &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+                    )
                     .pick_files();
                 if let Some(files) = picked {
                     state.import_paths(files);
@@ -1228,7 +1247,8 @@ fn draw_editor_ui(
                     .on_hover_text(tr(locale, TextKey::TipPlaybackSpeed))
                     .changed()
                 {
-                    state.project.config.fps[idx] = if fps_val > 0.5 { Some(fps_val) } else { None };
+                    state.project.config.fps[idx] =
+                        if fps_val > 0.5 { Some(fps_val) } else { None };
                     state.preview_dirty = true;
                 }
             }
@@ -1243,7 +1263,9 @@ fn draw_editor_ui(
                 if let SelectedSlot::Mood(m) = state.selected_slot {
                     let len = state.project.mood_frames[m.index()].len();
                     if len > 0 {
-                        if ui.small_button(tr(locale, TextKey::EditorMoveLeft)).clicked()
+                        if ui
+                            .small_button(tr(locale, TextKey::EditorMoveLeft))
+                            .clicked()
                             && state.selected_frame > 0
                         {
                             state.push_undo();
@@ -1252,7 +1274,9 @@ fn draw_editor_ui(
                             state.selected_frame -= 1;
                             state.mark_all_dirty();
                         }
-                        if ui.small_button(tr(locale, TextKey::EditorMoveRight)).clicked()
+                        if ui
+                            .small_button(tr(locale, TextKey::EditorMoveRight))
+                            .clicked()
                             && state.selected_frame + 1 < len
                         {
                             state.push_undo();
@@ -1261,7 +1285,10 @@ fn draw_editor_ui(
                             state.selected_frame += 1;
                             state.mark_all_dirty();
                         }
-                        if ui.small_button(tr(locale, TextKey::EditorDuplicate)).clicked() {
+                        if ui
+                            .small_button(tr(locale, TextKey::EditorDuplicate))
+                            .clicked()
+                        {
                             state.push_undo();
                             if let Some(f) = state.project.mood_frames[m.index()]
                                 .get(state.selected_frame)
@@ -1355,9 +1382,7 @@ fn draw_editor_ui(
                                         state.thumb_textures[i].id(),
                                         Vec2::new(THUMB_SIZE as f32, THUMB_SIZE as f32),
                                     ));
-                                    ui.label(
-                                        egui::RichText::new(format!("#{}", i + 1)).small(),
-                                    );
+                                    ui.label(egui::RichText::new(format!("#{}", i + 1)).small());
                                 });
                             })
                             .response
@@ -1452,9 +1477,8 @@ fn draw_editor_ui(
         if let (Some(tex), Some(frame)) = (state.canvas_tex.as_ref(), state.selected_frame_ref()) {
             let iw = frame.processed.width() as f32;
             let ih = frame.processed.height() as f32;
-            let fit = (canvas_rect.width() / iw.max(1.0))
-                .min(canvas_rect.height() / ih.max(1.0))
-                * 0.92;
+            let fit =
+                (canvas_rect.width() / iw.max(1.0)).min(canvas_rect.height() / ih.max(1.0)) * 0.92;
             let draw_size = Vec2::new(iw * fit, ih * fit);
             let img_rect = Rect::from_center_size(canvas_rect.center(), draw_size);
             ui.painter().image(
@@ -1868,7 +1892,8 @@ fn draw_spritify_tab(ui: &mut egui::Ui, state: &mut EditorState, locale: Locale)
                 for m in Mood::ALL {
                     let list = &mut state.project.mood_frames[m.index()];
                     if !list.is_empty() {
-                        let raw: Vec<RgbaImage> = list.iter().map(|f| f.processed.clone()).collect();
+                        let raw: Vec<RgbaImage> =
+                            list.iter().map(|f| f.processed.clone()).collect();
                         let aligned = auto_trim_and_align(&raw, max_dim, pixel_art);
                         *list = aligned.into_iter().map(EditableFrame::from_image).collect();
                     }

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Run self-test
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath ".\target\release\desk-mate.exe" -ArgumentList "--self-test" -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
+
+      - name: Audit zero-network dependencies
+        shell: pwsh
+        run: |
+          $tree = cargo tree
+          $hits = $tree | Select-String -Pattern 'reqwest|hyper|ureq|tungstenite|rustls|native-tls|winhttp|winsock|http-body|tower'
+          if ($hits) {
+            Write-Error "Forbidden network crate detected:`n$($hits -join "`n")"
+            exit 1
+          }
+          Write-Host "Zero-network audit passed."

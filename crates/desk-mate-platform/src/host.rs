@@ -75,10 +75,8 @@ unsafe extern "system" fn host_wnd_proc(
             WM_COPYDATA => {
                 let cds = &*(lparam as *const COPYDATASTRUCT);
                 let payload = if !cds.lpData.is_null() && cds.cbData > 0 {
-                    let slice = std::slice::from_raw_parts(
-                        cds.lpData as *const u8,
-                        cds.cbData as usize,
-                    );
+                    let slice =
+                        std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
                     String::from_utf8_lossy(slice).into_owned()
                 } else {
                     String::new()

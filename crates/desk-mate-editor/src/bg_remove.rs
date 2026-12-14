@@ -144,12 +144,7 @@ pub fn sample_corner_color(img: &RgbaImage) -> [u8; 3] {
     if w == 0 || h == 0 {
         return [255, 255, 255];
     }
-    let corners = [
-        (0, 0),
-        (w - 1, 0),
-        (0, h - 1),
-        (w - 1, h - 1),
-    ];
+    let corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)];
     let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
     for (x, y) in corners {
         let px = img.get_pixel(x, y).0;

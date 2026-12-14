@@ -1,0 +1,132 @@
+<div align="center">
+
+<img src="crates/desk-mate-skin/assets/default_skin/type.gif" alt="Desk Mate 마스코트 타이핑 애니메이션" width="220" />
+
+# Desk Mate
+
+**Rust로 작성한 Windows용 경량·프라이버시 우선 데스크톱 타이핑 컴패니언**  
+키보드 타이핑에 맞춰 스프링 물리 효과로 실시간 반응하며, 최대 12마리 멀티 캐릭터와 내장 GUI 스킨 에디터를 제공한다.
+
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6?logo=windows&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-2021%20Edition-DEA584?logo=rust&logoColor=black)
+![License: MIT](https://img.shields.io/badge/license-MIT-2EA043)
+![Privacy: Zero Network](https://img.shields.io/badge/network-0%20crates-6F42C1)
+![i18n: EN / KO](https://img.shields.io/badge/UI-English%20%7C%20한국어-1F6FEB)
+
+[English](README.md) | **한국어**
+
+</div>
+
+---
+
+## 기본 스킨 애니메이션 미리보기
+
+내장 기본 스킨은 5가지 동작 GIF를 포함하며, 공통 바운딩 박스로 여백을 균일하게 트리밍해 선명한 크기 조절과 흔들림 없는 전환을 지원한다.
+
+| 휴식 (`rest`) | 일반 타이핑 (`type`) | 빠른 타이핑 (`fast`) | 백스페이스 (`back`) | 엔터 (`enter`) |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="crates/desk-mate-skin/assets/default_skin/rest.gif" width="120" alt="휴식 애니메이션" /> | <img src="crates/desk-mate-skin/assets/default_skin/type.gif" width="120" alt="일반 타이핑 애니메이션" /> | <img src="crates/desk-mate-skin/assets/default_skin/fast.gif" width="120" alt="빠른 타이핑 애니메이션" /> | <img src="crates/desk-mate-skin/assets/default_skin/back.gif" width="120" alt="백스페이스 애니메이션" /> | <img src="crates/desk-mate-skin/assets/default_skin/enter.gif" width="120" alt="엔터 애니메이션" /> |
+| 입력 대기 상태 | 보통 속도 타이핑 | 높은 초당 타수(CPS) | 글자 삭제 시 | 입력 확정 시 |
+
+---
+
+## 주요 기능
+
+- **실시간 타이핑 반응 & 3축 스프링 물리**
+  - 최근 1.2초 슬라이딩 윈도우 기반 초당 타수(CPS) 측정과 히스테리시스로 `휴식`·`일반 타이핑`·`빠른 타이핑`·`백스페이스`·`엔터` 5가지 상태를 전환한다.
+  - 찌그러짐(`squash`), 기울기(`tilt`), 점프(`lift`) 3축 감쇠 스프링과 타수 연동 프레임 속도를 적용한다.
+- **멀티 캐릭터 지원 (최대 12마리)**
+  - 캐릭터마다 스킨, 크기, 쉬는 타이밍, 항상 맨 위, 위치 고정, 화면 좌표를 개별 저장한다.
+  - 추가 시 기존 캐릭터와 겹치지 않는 위치를 자동 탐색하며, 트레이 메뉴에서 `모두 제자리로 모으기`·`모두 보이기`·`모두 숨기기`를 실행할 수 있다.
+  - `SkinPool`(`Arc`/`Weak`)로 동일 스킨을 쓰는 캐릭터 간 디코딩된 픽셀 버퍼를 공유한다.
+- **내장 GUI 스킨 에디터 (온디맨드 실행)**
+  - 필요할 때만 별도 창으로 열리고, 닫으면 GUI·GPU 메모리를 즉시 해제한다.
+  - PNG, JPG, WebP, BMP, 애니메이션 GIF(프레임 자동 분해 및 FPS 제안)를 드래그 앤 드롭이나 파일 선택으로 등록한다.
+  - **`선화 틈새 막기` 배경 제거**(Chamfer 거리 변환 + 지오데식 확장)로 외곽선이 살짝 끊긴 흰색·밝은 캐릭터도 몸통 손실 없이 분리하며, 120 ms 디바운스 자동 미리보기, `클릭 구역 지우기`, 지우개/복원 브러시(반경 커서 표시), 테두리 다듬기 옵션을 제공한다.
+  - 스프라이트 시트 칸 분할·자동 분리, 바닥 중앙 기준 여백 자르기 및 정렬, 48×48 썸네일 필름스트립, 동작 간 복사, 최대 25단계 되돌리기/다시 실행(`Ctrl+Z`/`Ctrl+Y`), `이 동작 비우기`·`모두 비우기`·`원본 복구`를 지원한다.
+  - 원자적 저장 후 실행 중인 바탕화면 캐릭터에 IPC로 즉시 반영(Hot Reload)한다.
+- **프라이버시 우선 설계**
+  - `Cargo.lock`에 네트워크 크레이트를 일절 포함하지 않는다(CI에서 자동 검증).
+  - 전역 키보드 훅(`WH_KEYBOARD_LL`)은 콜백 안에서 입력 신호를 `Enter`/`Backspace`/`Other`로만 분류하며, 입력한 텍스트를 저장·로깅·전송하지 않는다.
+- **다국어 지원(한국어·영어)과 쉬운 UI**
+  - OS 언어 자동 감지와 앱 재시작 없는 `한국어`/`English` 실시간 전환을 지원한다.
+  - 그래픽 전문 용어 대신 쉬운 표현을 기본 라벨로 쓰고, 300 ms 호버 툴팁으로 각 항목을 설명한다.
+- **Windows 데스크톱 편의 기능**
+  - 포커스를 빼앗지 않고 작업표시줄에 나타나지 않는 투명 레이어드 창(`UpdateLayeredWindow`, `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`).
+  - PerMonitorV2 DPI 인식, 멀티 모니터 이탈 복귀, 단일 인스턴스 실행, `DIBSection` 재사용, 유휴 프레임 스킵, Windows 시작 시 자동 실행 등록/해제.
+
+---
+
+## 빠른 시작
+
+1. `desk-mate.exe`를 실행한다(별도 런타임 설치 불필요).
+2. 캐릭터를 마우스로 드래그해 원하는 위치로 옮긴다.
+3. 캐릭터 또는 작업표시줄 트레이 아이콘(`^`)을 오른쪽 클릭한다.
+   - **새 캐릭터 추가**: 내장 기본 캐릭터 또는 `skins/` 폴더의 스킨 선택
+   - **스킨 에디터 열기**: GUI에서 직접 스킨 제작·편집
+   - **크기**(6단계), **쉬는 타이밍**(`0.5초`/`0.8초`/`1.5초`/`3초`), **항상 맨 위에 보이기**, **위치 고정** 조절
+   - **언어 / Language** 실시간 전환(`시스템 기본값`, `한국어`, `English`)
+
+---
+
+## 커스텀 스킨 만들기
+
+내장 **스킨 에디터**(권장)로 만들거나, 실행 파일 옆 `skins/<스킨이름>/` 폴더에 이미지와 `skin.json`을 직접 배치할 수 있다.
+
+에디터 사용법, PNG/GIF 파일명 규칙, 폴백 규칙, `skin.json` 전체 옵션은 [커스텀 스킨 제작 가이드 (docs/SKIN_GUIDE.md)](docs/SKIN_GUIDE.md)를 참고한다.
+
+---
+
+## 소스에서 빌드 및 패키징
+
+### 요구 사항
+
+- Windows 10 또는 11 (x86_64)
+- Rust stable 툴체인 (`x86_64-pc-windows-msvc`)
+
+### 명령어
+
+```powershell
+# 전체 단위·통합 테스트 실행
+cargo test --workspace
+
+# 최적화된 릴리스 바이너리 빌드
+cargo build --release
+
+# 내장 자체 검증 실행
+.\target\release\desk-mate.exe --self-test
+
+# 배포용 ZIP 패키지 생성 (dist/desk-mate-v1.0.0-win64.zip)
+pwsh -File scripts/package.ps1
+```
+
+---
+
+## 아키텍처
+
+6개 크레이트로 구성한 Cargo 워크스페이스다. `desk-mate-platform`을 제외한 모든 크레이트는 `#![forbid(unsafe_code)]`를 선언한다.
+
+| 크레이트 | 역할 |
+| --- | --- |
+| `desk-mate-core` | 상태 머신, 1.2초 CPS 윈도우, 3축 스프링 물리, 설정 스키마, 배치 알고리즘, 컴파일 타임 전수 검사 `i18n`(`ko`/`en`) |
+| `desk-mate-skin` | `skins/` 탐색, PNG/GIF 디코딩, `skin.json` 파서, 폴백 체인, 내장 기본 GIF 스킨, `Arc`/`Weak` `SkinPool` |
+| `desk-mate-render` | `tiny-skia` 아핀 변환, `Nearest`/`Bicubic` 보간, 프리멀티플라이 BGRA 컴포지팅 |
+| `desk-mate-editor` | 온디맨드 `egui`/`wgpu`/`winit` 스킨 에디터, 틈새 막기 배경 제거, 클릭 구역 지우기, 시트 분할·정렬, 되돌리기/다시 실행, 실시간 미리보기 |
+| `desk-mate-platform` | Win32 `unsafe` FFI 격리 및 RAII 안전 래퍼(`LayeredWindow`, `GlobalKeyHook`, `TrayIcon`, `SingleInstanceGuard`, `MessageHost`, IPC) |
+| `desk-mate-app` | 메인 실행 파일(`desk-mate`), 멀티 캐릭터 조율, 동적 메뉴, `--skin-editor` 및 `--self-test` 모드 |
+
+전체 설계 문서는 [docs/prd/00-overview.md](docs/prd/00-overview.md)에서 확인할 수 있다.
+
+---
+
+## 기여 및 보안
+
+- PR을 열기 전 [CONTRIBUTING.md](CONTRIBUTING.md)를 확인한다.
+- 개인정보 보호 원칙과 취약점 제보 절차는 [SECURITY.md](SECURITY.md)에 정리되어 있다.
+- 변경 이력은 [CHANGELOG.md](CHANGELOG.md)에서 확인한다.
+
+---
+
+## 라이선스
+
+[MIT License](LICENSE)를 따른다.

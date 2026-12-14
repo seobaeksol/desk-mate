@@ -16,8 +16,8 @@ use desk_mate_editor::{
 };
 use desk_mate_platform::{
     detect_system_locale, enable_per_monitor_v2_dpi, find_and_focus_window, run_message_loop,
-    send_ipc_message, SingleInstanceGuard, TimerResolutionGuard, IPC_ADD_CHARACTER,
-    IPC_APPLY_SKIN, IPC_LANG_CHANGED, IPC_SKIN_SAVED,
+    send_ipc_message, SingleInstanceGuard, TimerResolutionGuard, IPC_ADD_CHARACTER, IPC_APPLY_SKIN,
+    IPC_LANG_CHANGED, IPC_SKIN_SAVED,
 };
 use desk_mate_render::{render_frame_bgra, RenderParams};
 use desk_mate_skin::{default_skins_root, load_built_in, SkinPool};
@@ -37,12 +37,10 @@ fn main() {
     }
 
     enable_per_monitor_v2_dpi();
-    let Some(guard) = SingleInstanceGuard::acquire(
-        "DeskMate.SingleInstance",
-        "DeskMate.BringBack",
-    )
-    .ok()
-    .flatten() else {
+    let Some(guard) = SingleInstanceGuard::acquire("DeskMate.SingleInstance", "DeskMate.BringBack")
+        .ok()
+        .flatten()
+    else {
         return;
     };
 

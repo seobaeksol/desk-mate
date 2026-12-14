@@ -364,9 +364,7 @@ impl AppState {
         for ch in &mut self.chars {
             let counts = ch.skin.frame_counts();
             let timing = ch.skin.config.timing();
-            let dirty = ch
-                .engine
-                .tick(now, dt, ch.config.rest_ms, counts, &timing);
+            let dirty = ch.engine.tick(now, dt, ch.config.rest_ms, counts, &timing);
             if dirty && ch.window.is_visible() {
                 ch.draw();
             }
