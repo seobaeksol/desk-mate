@@ -121,11 +121,16 @@ pub fn load_skin(skins_root: &Path, skin_id: &str) -> LoadedSkin {
     }
 
     let dir = skins_root.join(skin_id);
+    try_load_skin_dir(&dir, skin_id).unwrap_or_else(load_built_in)
+}
+
+/// Attempts to load a skin directly from `dir`, returning `None` if no valid sprite frames exist.
+pub(crate) fn try_load_skin_dir(dir: &Path, skin_id: &str) -> Option<LoadedSkin> {
     if !dir.is_dir() {
-        return load_built_in();
+        return None;
     }
 
-    let config = try_load_config(&dir);
+    let config = try_load_config(dir);
     let display_name = config
         .name
         .clone()
@@ -137,7 +142,7 @@ pub fn load_skin(skins_root: &Path, skin_id: &str) -> LoadedSkin {
     let search_dir = if has_subdir_media {
         sprite_subdir
     } else {
-        dir.clone()
+        dir.to_path_buf()
     };
 
     let media_files = collect_media_files(&search_dir);
@@ -153,7 +158,7 @@ pub fn load_skin(skins_root: &Path, skin_id: &str) -> LoadedSkin {
     }
 
     if !any_loaded {
-        return load_built_in();
+        return None;
     }
 
     // Normalize transparent margins consistently across all custom skins when auto_fit is enabled.
@@ -188,9 +193,9 @@ pub fn load_skin(skins_root: &Path, skin_id: &str) -> LoadedSkin {
 
     apply_intra_skin_fallbacks(&mut sprites);
 
-    let tray_rgba = load_tray_rgba(&dir, &search_dir, &sprites, config.pixel_art);
+    let tray_rgba = load_tray_rgba(dir, &search_dir, &sprites, config.pixel_art);
 
-    LoadedSkin {
+    Some(LoadedSkin {
         id: skin_id.to_string(),
         display_name,
         is_built_in: false,
@@ -198,7 +203,132 @@ pub fn load_skin(skins_root: &Path, skin_id: &str) -> LoadedSkin {
         sprites,
         reference_size,
         tray_rgba,
+    })
+}
+
+/// Returns `(rgba_bytes, is_pixel_art)` for a fast `size x size` skin preview thumbnail.
+/// Decodes only a single frame where possible; falls back to the built-in skin thumbnail.
+pub fn load_skin_thumbnail(skins_root: &Path, skin_id: Option<&str>, size: u32) -> (Vec<u8>, bool) {
+    let target = size.max(1);
+    let Some(id) = skin_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return built_in_thumbnail(target);
+    };
+    if !validate_skin_id(id) {
+        return built_in_thumbnail(target);
     }
+
+    let dir = skins_root.join(id);
+    if !dir.is_dir() {
+        return built_in_thumbnail(target);
+    }
+
+    let config = try_load_config(&dir);
+    let sprite_subdir = dir.join("sprites");
+    let search_dir = if dir_has_media(&sprite_subdir) {
+        sprite_subdir
+    } else {
+        dir.clone()
+    };
+
+    let media_files = collect_media_files(&search_dir);
+    let order = [
+        Mood::Rest.file_key(),
+        Mood::Typing.file_key(),
+        Mood::Fast.file_key(),
+        Mood::Back.file_key(),
+        Mood::Enter.file_key(),
+    ];
+
+    for key in order {
+        if let Some(img) = load_first_mood_image(&media_files, key) {
+            return (
+                resize_square_rgba(&img, target, config.pixel_art),
+                config.pixel_art,
+            );
+        }
+    }
+
+    // Fallback to tray.png if present
+    for candidate in [dir.join("tray.png"), search_dir.join("tray.png")] {
+        if let Ok(bytes) = fs::read(&candidate) {
+            if let Ok(img) = decode_image_bytes(&bytes) {
+                return (
+                    resize_square_rgba(&img, target, config.pixel_art),
+                    config.pixel_art,
+                );
+            }
+        }
+    }
+
+    built_in_thumbnail(target)
+}
+
+fn built_in_thumbnail(size: u32) -> (Vec<u8>, bool) {
+    let built_in = load_built_in();
+    let img = built_in.sprites[Mood::Rest.index()]
+        .first()
+        .or_else(|| built_in.sprites[Mood::Typing.index()].first())
+        .map(|f| f.to_rgba_image())
+        .unwrap_or_else(|| RgbaImage::new(size, size));
+    (resize_square_rgba(&img, size, false), false)
+}
+
+fn decode_image_bytes(bytes: &[u8]) -> Result<RgbaImage, std::io::Error> {
+    let img = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .and_then(|r| {
+            r.decode()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        })?;
+    Ok(img.to_rgba8())
+}
+
+fn load_first_mood_image(files: &[PathBuf], key: &str) -> Option<RgbaImage> {
+    let pattern = format!(r"(?i)^{}(?:[_\-]?(\d+))?\.(png|gif)$", regex::escape(key));
+    let re = Regex::new(&pattern).ok()?;
+
+    let mut png_matches: Vec<(i64, String, PathBuf)> = Vec::new();
+    let mut gif_matches: Vec<(i64, String, PathBuf)> = Vec::new();
+
+    for path in files {
+        let name = path.file_name().and_then(|n| n.to_str())?;
+        let caps = re.captures(name)?;
+        let order = caps
+            .get(1)
+            .and_then(|m| m.as_str().parse::<i64>().ok())
+            .unwrap_or(-1);
+        let ext = caps
+            .get(2)
+            .map(|m| m.as_str().to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext == "png" {
+            png_matches.push((order, name.to_lowercase(), path.clone()));
+        } else {
+            gif_matches.push((order, name.to_lowercase(), path.clone()));
+        }
+    }
+
+    png_matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, _, path) in png_matches {
+        if let Ok(bytes) = fs::read(&path) {
+            if let Ok(img) = decode_image_bytes(&bytes) {
+                return Some(img);
+            }
+        }
+    }
+
+    gif_matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, _, path) in gif_matches {
+        if let Ok(bytes) = fs::read(&path) {
+            if let Ok((mut frames, _)) = decode_gif_bytes(&bytes) {
+                if !frames.is_empty() {
+                    return Some(frames.swap_remove(0));
+                }
+            }
+        }
+    }
+
+    None
 }
 
 fn try_load_config(dir: &Path) -> SkinConfig {

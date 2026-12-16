@@ -21,6 +21,19 @@ pub struct SingleInstanceGuard {
 impl SingleInstanceGuard {
     /// Returns `Ok(None)` if another instance is already running (after signaling it to wake).
     pub fn acquire(mutex_name: &str, event_name: &str) -> Result<Option<Self>, String> {
+        Self::acquire_inner(mutex_name, event_name, true)
+    }
+
+    /// Returns `Ok(None)` if another instance is already running, without triggering the wake tip.
+    pub fn acquire_silent(mutex_name: &str, event_name: &str) -> Result<Option<Self>, String> {
+        Self::acquire_inner(mutex_name, event_name, false)
+    }
+
+    fn acquire_inner(
+        mutex_name: &str,
+        event_name: &str,
+        signal_if_exists: bool,
+    ) -> Result<Option<Self>, String> {
         let mutex_w = to_wide(mutex_name);
         let event_w = to_wide(event_name);
 
@@ -31,10 +44,12 @@ impl SingleInstanceGuard {
             }
             let already_exists = GetLastError() == ERROR_ALREADY_EXISTS;
             if already_exists {
-                let evt = OpenEventW(EVENT_MODIFY_STATE, 0, event_w.as_ptr());
-                if !evt.is_null() {
-                    SetEvent(evt);
-                    CloseHandle(evt);
+                if signal_if_exists {
+                    let evt = OpenEventW(EVENT_MODIFY_STATE, 0, event_w.as_ptr());
+                    if !evt.is_null() {
+                        SetEvent(evt);
+                        CloseHandle(evt);
+                    }
                 }
                 CloseHandle(mutex);
                 return Ok(None);

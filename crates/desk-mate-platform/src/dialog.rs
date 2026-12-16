@@ -2,11 +2,36 @@ use std::path::Path;
 
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
-    SW_SHOWNORMAL,
+    MessageBoxW, IDNO, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+    MB_SETFOREGROUND, MB_TOPMOST, MB_YESNOCANCEL, SW_SHOWNORMAL,
 };
 
 use crate::to_wide;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictChoice {
+    Overwrite,
+    KeepBoth,
+    Cancel,
+}
+
+pub fn show_conflict_dialog(title: &str, body: &str) -> ConflictChoice {
+    let t = to_wide(title);
+    let b = to_wide(body);
+    let res = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            b.as_ptr(),
+            t.as_ptr(),
+            MB_YESNOCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST,
+        )
+    };
+    match res {
+        IDYES => ConflictChoice::Overwrite,
+        IDNO => ConflictChoice::KeepBoth,
+        _ => ConflictChoice::Cancel,
+    }
+}
 
 pub fn show_info_dialog(title: &str, body: &str) {
     let t = to_wide(title);

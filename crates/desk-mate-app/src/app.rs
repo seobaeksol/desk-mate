@@ -8,24 +8,28 @@ use std::time::Instant;
 
 use desk_mate_core::{
     arrange_all_default, default_config_path, default_spot, find_spawn_spot, fmt_character_label,
-    fmt_character_label_hidden, fmt_export_error, fmt_export_success, fmt_import_zip_error,
-    fmt_import_zip_success, fmt_max_instances, fmt_open_folder_error, fmt_rest_option,
-    fmt_running_characters, fmt_skin_menu, fmt_tray_tooltip, load_config, on_any_screen,
-    save_config_atomic, tr, window_dimensions, AppConfig, CharacterEngine, InstanceConfig, KeyKind,
-    LanguagePref, Locale, Rect, TextKey, MAX_INSTANCES, REST_MS_PRESETS, SIZE_PRESETS,
+    fmt_character_label_hidden, fmt_export_error, fmt_export_success, fmt_import_conflict_body,
+    fmt_import_zip_error, fmt_import_zip_success, fmt_max_instances, fmt_open_folder_error,
+    fmt_rest_option, fmt_running_characters, fmt_skin_menu, fmt_tray_tooltip, load_config,
+    on_any_screen, save_config_atomic, tr, window_dimensions, AppConfig, CharacterEngine,
+    InstanceConfig, KeyKind, LanguagePref, Locale, Rect, TextKey, MAX_INSTANCES, REST_MS_PRESETS,
+    SIZE_PRESETS,
 };
 use desk_mate_platform::{
     clear_window_event_handler, detect_system_locale, enumerate_monitors, is_autostart_enabled,
     monitor_work_area_for_point, open_path_in_explorer, primary_dpi_scale, primary_work_area,
-    set_autostart_enabled, set_window_event_handler, show_info_dialog, show_popup_menu,
-    show_warning_dialog, GlobalKeyHook, HostEvent, LayeredWindow, MenuItem, MessageHost,
-    SingleInstanceGuard, TrayIcon, WakeListener, WindowEventKind, IPC_ADD_CHARACTER,
-    IPC_APPLY_SKIN, IPC_LANG_CHANGED, IPC_SKIN_SAVED,
+    set_autostart_enabled, set_window_event_handler, show_conflict_dialog, show_info_dialog,
+    show_popup_menu, show_warning_dialog, ConflictChoice, GlobalKeyHook, HostEvent, LayeredWindow,
+    MenuItem, MessageHost, SingleInstanceGuard, TrayIcon, WakeListener, WindowEventKind,
+    IPC_ADD_CHARACTER, IPC_APPLY_SKIN, IPC_IMPORT_PATH, IPC_LANG_CHANGED, IPC_SKIN_DELETED,
+    IPC_SKIN_SAVED,
 };
 use desk_mate_render::{render_frame_bgra, RenderParams};
 use desk_mate_skin::{
-    default_skins_root, discover_skins, export_built_in_template, import_skin_zip, LoadedSkin,
-    SkinPool,
+    default_skins_root, discover_skins, export_built_in_template, import_skin_folder,
+    import_skin_images, import_skin_zip_with_policy, inspect_import_target_id,
+    is_skin_archive_path, is_supported_image_path, seed_bundled_samples_if_empty,
+    ImportConflictPolicy, LoadedSkin, SkinPool,
 };
 
 struct CharacterRuntime {
@@ -73,8 +77,10 @@ enum MenuAction {
     AddChar(String, Option<usize>),
     SetSkin(usize, String),
     RefreshSkin(String),
+    OpenSkinGallery,
     OpenSkinEditor(Option<String>),
     ImportSkinZip(Option<usize>),
+    ImportSkinFolder(Option<usize>),
     OpenSkinsFolder,
     ExportTemplate,
     SetSize(usize, i32),
@@ -93,6 +99,7 @@ enum MenuAction {
 enum PostMenuTask {
     Dialog(PendingDialog),
     ImportSkinZip { target_uid: Option<usize> },
+    ImportSkinFolder { target_uid: Option<usize> },
 }
 
 fn execute_post_menu_task(rc: &Rc<RefCell<AppState>>, task: PostMenuTask) {
@@ -100,10 +107,16 @@ fn execute_post_menu_task(rc: &Rc<RefCell<AppState>>, task: PostMenuTask) {
         PostMenuTask::Dialog(d) => d.show(),
         PostMenuTask::ImportSkinZip { target_uid } => {
             let picked = rfd::FileDialog::new()
-                .add_filter("Skin ZIP", &["zip"])
+                .add_filter("Desk Mate Skin / ZIP", &["dmskin", "zip"])
                 .pick_file();
             if let Some(zip_path) = picked {
-                import_and_apply_zip(rc, &zip_path, target_uid, true);
+                import_and_apply_paths(rc, &[zip_path], target_uid, true);
+            }
+        }
+        PostMenuTask::ImportSkinFolder { target_uid } => {
+            let picked = rfd::FileDialog::new().pick_folder();
+            if let Some(folder_path) = picked {
+                import_and_apply_paths(rc, &[folder_path], target_uid, true);
             }
         }
     }
@@ -142,7 +155,7 @@ struct AppState {
     last_tick: f64,
     host: MessageHost,
     tray: TrayIcon,
-    pending_drops: VecDeque<(usize, PathBuf)>,
+    pending_drops: VecDeque<(Option<usize>, Vec<PathBuf>)>,
     _key_hook: Option<GlobalKeyHook>,
     _wake_listener: Option<WakeListener>,
     _guard: SingleInstanceGuard,
@@ -152,14 +165,18 @@ thread_local! {
     static APP_STATE: RefCell<Option<Rc<RefCell<AppState>>>> = const { RefCell::new(None) };
 }
 
-pub fn start(guard: SingleInstanceGuard) {
+pub fn start(guard: SingleInstanceGuard, initial_import_paths: Vec<PathBuf>) {
     let config_path = default_config_path();
+    let is_first_run = !config_path.exists();
     let config = load_config(&config_path);
     let system_locale = detect_system_locale();
     let locale = config.language.resolve(system_locale);
 
     let skins_root = default_skins_root();
     let _ = std::fs::create_dir_all(&skins_root);
+    if is_first_run {
+        seed_bundled_samples_if_empty(&skins_root);
+    }
     let mut skin_pool = SkinPool::new(skins_root);
 
     let host = MessageHost::new(16).expect("message host");
@@ -225,7 +242,14 @@ pub fn start(guard: SingleInstanceGuard) {
         if st.chars.is_empty() {
             st.spawn_character(InstanceConfig::default(), true);
         }
+        if is_first_run {
+            st.save_config();
+        }
         st.update_tray();
+        if !initial_import_paths.is_empty() {
+            st.pending_drops.push_back((None, initial_import_paths));
+            st.host.post_deferred();
+        }
         let state_for_host = state.clone();
         st.host.set_handler(Box::new(move |ev| {
             dispatch_host_event(&state_for_host, ev);
@@ -249,14 +273,10 @@ fn dispatch_window_event(uid: usize, kind: WindowEventKind) {
         WindowEventKind::RightClick(x, y) => {
             show_character_menu_modal(&rc, uid, x, y);
         }
-        WindowEventKind::DroppedFile(path) => {
-            let is_zip = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-            if is_zip {
+        WindowEventKind::DroppedFiles(paths) => {
+            if !paths.is_empty() {
                 if let Ok(mut st) = rc.try_borrow_mut() {
-                    st.pending_drops.push_back((uid, path));
+                    st.pending_drops.push_back((Some(uid), paths));
                     st.host.post_deferred();
                 }
             }
@@ -269,19 +289,77 @@ fn dispatch_window_event(uid: usize, kind: WindowEventKind) {
     }
 }
 
-fn import_and_apply_zip(
+fn resolve_import_policy(
+    skins_root: &std::path::Path,
+    locale: Locale,
+    candidate_id: Option<&str>,
+) -> Option<ImportConflictPolicy> {
+    let Some(id) = candidate_id else {
+        return Some(ImportConflictPolicy::KeepBoth);
+    };
+    if !skins_root.join(id).exists() {
+        return Some(ImportConflictPolicy::KeepBoth);
+    }
+    let title = tr(locale, TextKey::ImportConflictTitle);
+    let body = fmt_import_conflict_body(locale, id);
+    match show_conflict_dialog(title, &body) {
+        ConflictChoice::Overwrite => Some(ImportConflictPolicy::Overwrite),
+        ConflictChoice::KeepBoth => Some(ImportConflictPolicy::KeepBoth),
+        ConflictChoice::Cancel => None,
+    }
+}
+
+fn import_and_apply_paths(
     rc: &Rc<RefCell<AppState>>,
-    zip_path: &std::path::Path,
+    paths: &[PathBuf],
     target_uid: Option<usize>,
     show_success_modal: bool,
 ) {
+    if paths.is_empty() {
+        return;
+    }
     let (skins_root, locale) = {
         let Ok(st) = rc.try_borrow() else {
             return;
         };
         (st.skin_pool.skins_root().clone(), st.locale)
     };
-    let result = import_skin_zip(&skins_root, zip_path);
+
+    let result = if paths.len() == 1 && is_skin_archive_path(&paths[0]) {
+        let target_id = inspect_import_target_id(&paths[0]);
+        let Some(policy) = resolve_import_policy(&skins_root, locale, target_id.as_deref()) else {
+            return;
+        };
+        import_skin_zip_with_policy(&skins_root, &paths[0], policy)
+    } else if paths.len() == 1 && paths[0].is_dir() {
+        let target_id = inspect_import_target_id(&paths[0]);
+        let Some(policy) = resolve_import_policy(&skins_root, locale, target_id.as_deref()) else {
+            return;
+        };
+        import_skin_folder(&skins_root, &paths[0], policy)
+    } else {
+        let image_paths: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| p.is_file() && is_supported_image_path(p))
+            .cloned()
+            .collect();
+        if image_paths.is_empty() {
+            PendingDialog {
+                title: tr(locale, TextKey::DropUnsupportedTitle).to_string(),
+                body: tr(locale, TextKey::DropUnsupportedBody).to_string(),
+                is_warning: true,
+                open_after: None,
+            }
+            .show();
+            return;
+        }
+        let target_id = inspect_import_target_id(&image_paths[0]);
+        let Some(policy) = resolve_import_policy(&skins_root, locale, target_id.as_deref()) else {
+            return;
+        };
+        import_skin_images(&skins_root, &image_paths, policy)
+    };
+
     let dialog = match result {
         Ok(imported) => {
             let title = tr(locale, TextKey::ImportZipSuccessTitle).to_string();
@@ -325,12 +403,12 @@ fn dispatch_host_event(rc: &Rc<RefCell<AppState>>, ev: HostEvent) {
             show_tray_menu_modal(rc, x, y);
         }
         HostEvent::Deferred => {
-            while let Some((uid, zip_path)) = rc
+            while let Some((uid, paths)) = rc
                 .try_borrow_mut()
                 .ok()
                 .and_then(|mut st| st.pending_drops.pop_front())
             {
-                import_and_apply_zip(rc, &zip_path, Some(uid), false);
+                import_and_apply_paths(rc, &paths, uid, false);
             }
         }
         other => {
@@ -510,7 +588,7 @@ impl AppState {
                     }
                 }
             }
-            WindowEventKind::RightClick(_, _) | WindowEventKind::DroppedFile(_) => {}
+            WindowEventKind::RightClick(_, _) | WindowEventKind::DroppedFiles(_) => {}
             WindowEventKind::CloseRequested => {
                 if self.chars.len() <= 1 {
                     self.quit();
@@ -536,6 +614,25 @@ impl AppState {
                 }
                 IPC_ADD_CHARACTER => {
                     return self.add_character(&payload, None);
+                }
+                IPC_IMPORT_PATH => {
+                    let path = PathBuf::from(payload);
+                    if path.exists() {
+                        self.pending_drops.push_back((None, vec![path]));
+                        self.host.post_deferred();
+                    }
+                }
+                IPC_SKIN_DELETED => {
+                    self.skin_pool.invalidate(&payload);
+                    let affected: Vec<usize> = self
+                        .chars
+                        .iter()
+                        .filter(|c| c.skin.id.eq_ignore_ascii_case(&payload))
+                        .map(|c| c.uid)
+                        .collect();
+                    for uid in affected {
+                        self.apply_skin_to(uid, "", true);
+                    }
                 }
                 IPC_LANG_CHANGED => {
                     if let Some(loc) = Locale::from_code(&payload) {
@@ -771,6 +868,20 @@ impl AppState {
         }
     }
 
+    fn open_skin_gallery(&self) {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let mut cmd = Command::new(exe);
+        cmd.arg("--skin-editor")
+            .arg("--gallery")
+            .arg("--lang")
+            .arg(self.locale.code())
+            .arg("--notify-hwnd")
+            .arg(self.host.hwnd_raw().to_string());
+        let _ = cmd.spawn();
+    }
+
     fn open_skin_editor(&self, skin_id: Option<String>) {
         let Ok(exe) = std::env::current_exe() else {
             return;
@@ -919,6 +1030,12 @@ impl AppState {
         }
         skin_items.push(MenuItem::Separator);
         skin_items.push(add(
+            tr(locale, TextKey::SkinOpenGallery).to_string(),
+            false,
+            true,
+            MenuAction::OpenSkinGallery,
+        ));
+        skin_items.push(add(
             tr(locale, TextKey::SkinOpenEditor).to_string(),
             false,
             true,
@@ -933,6 +1050,12 @@ impl AppState {
             false,
             true,
             MenuAction::ImportSkinZip(Some(uid)),
+        ));
+        skin_items.push(add(
+            tr(locale, TextKey::SkinImportFolder).to_string(),
+            false,
+            true,
+            MenuAction::ImportSkinFolder(Some(uid)),
         ));
         skin_items.push(add(
             tr(locale, TextKey::SkinRefresh).to_string(),
@@ -994,6 +1117,18 @@ impl AppState {
             ),
             add_menu,
             MenuItem::Separator,
+            add(
+                tr(locale, TextKey::SkinOpenGallery).to_string(),
+                false,
+                true,
+                MenuAction::OpenSkinGallery,
+            ),
+            add(
+                tr(locale, TextKey::SkinImportZip).to_string(),
+                false,
+                true,
+                MenuAction::ImportSkinZip(Some(uid)),
+            ),
             MenuItem::Submenu {
                 label: fmt_skin_menu(locale, &display_name),
                 items: skin_items,
@@ -1172,6 +1307,12 @@ impl AppState {
         ));
         items.push(MenuItem::Separator);
         items.push(add(
+            tr(locale, TextKey::SkinOpenGallery).to_string(),
+            false,
+            true,
+            MenuAction::OpenSkinGallery,
+        ));
+        items.push(add(
             tr(locale, TextKey::SkinOpenEditor).to_string(),
             false,
             true,
@@ -1182,6 +1323,12 @@ impl AppState {
             false,
             true,
             MenuAction::ImportSkinZip(None),
+        ));
+        items.push(add(
+            tr(locale, TextKey::SkinImportFolder).to_string(),
+            false,
+            true,
+            MenuAction::ImportSkinFolder(None),
         ));
         items.push(add(
             tr(locale, TextKey::SkinOpenFolder).to_string(),
@@ -1274,9 +1421,13 @@ impl AppState {
             }
             MenuAction::SetSkin(uid, skin_id) => self.apply_skin_to(uid, &skin_id, true),
             MenuAction::RefreshSkin(skin_id) => self.refresh_skin(&skin_id),
+            MenuAction::OpenSkinGallery => self.open_skin_gallery(),
             MenuAction::OpenSkinEditor(skin_id) => self.open_skin_editor(skin_id),
             MenuAction::ImportSkinZip(target_uid) => {
                 return Some(PostMenuTask::ImportSkinZip { target_uid });
+            }
+            MenuAction::ImportSkinFolder(target_uid) => {
+                return Some(PostMenuTask::ImportSkinFolder { target_uid });
             }
             MenuAction::OpenSkinsFolder => {
                 return self.open_skins_folder().map(PostMenuTask::Dialog);

@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "desk-mate-app"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "desk-mate-core",
  "desk-mate-editor",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "desk-mate-core"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "dirs",
  "serde",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "desk-mate-editor"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "desk-mate-core",
  "desk-mate-render",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "desk-mate-platform"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "desk-mate-core",
  "thiserror 2.0.21",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "desk-mate-render"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "desk-mate-core",
  "desk-mate-skin",
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "desk-mate-skin"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "desk-mate-core",
  "dirs",

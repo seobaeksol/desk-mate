@@ -8,8 +8,11 @@ use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
 use desk_mate_skin::{
-    discover_skins, export_built_in_template, import_skin_zip, load_built_in, load_skin,
-    parse_skin_json, resolve_skins_root, validate_skin_id, SkinPool,
+    delete_skin, discover_skins, export_built_in_template, export_skin_archive, import_skin_folder,
+    import_skin_images, import_skin_zip, import_skin_zip_with_policy, inspect_import_target_id,
+    load_built_in, load_bundled_sample_thumbnail, load_skin, load_skin_thumbnail, parse_skin_json,
+    resolve_skins_root, seed_bundled_samples_if_empty, validate_skin_id, ImportConflictPolicy,
+    SkinError, SkinPool,
 };
 
 #[test]
@@ -271,6 +274,184 @@ fn sample_example_skin_zips_import_and_load_cleanly() {
         assert_eq!(loaded.tray_rgba.len(), 32 * 32 * 4);
         assert!(loaded.tray_rgba.chunks_exact(4).any(|px| px[3] > 0));
     }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn import_zip_auto_maps_arbitrary_image_names_and_rejects_corrupt() {
+    let root = std::env::temp_dir().join("desk_mate_auto_map_test");
+    let skins_dir = root.join("skins");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&skins_dir).unwrap();
+
+    // Arbitrary image filenames (cat1.png, cat2.png) should auto-map to Typing rather than silent fallback
+    let arbitrary_zip = root.join("kitty.zip");
+    {
+        let mut zw = ZipWriter::new(File::create(&arbitrary_zip).unwrap());
+        let opts = SimpleFileOptions::default();
+        zw.start_file("cat1.png", opts).unwrap();
+        zw.write_all(&png_bytes([255, 120, 0, 255])).unwrap();
+        zw.start_file("cat2.png", opts).unwrap();
+        zw.write_all(&png_bytes([255, 160, 0, 255])).unwrap();
+        zw.finish().unwrap();
+    }
+    let imp = import_skin_zip(&skins_dir, &arbitrary_zip).unwrap();
+    let loaded = load_skin(&skins_dir, &imp.id);
+    assert!(!loaded.is_built_in);
+    assert_eq!(loaded.sprites[Mood::Typing.index()].len(), 2);
+
+    // Corrupt PNG with valid extension must be rejected instead of silently falling back
+    let corrupt_zip = root.join("broken.zip");
+    {
+        let mut zw = ZipWriter::new(File::create(&corrupt_zip).unwrap());
+        let opts = SimpleFileOptions::default();
+        zw.start_file("type_00.png", opts).unwrap();
+        zw.write_all(b"not a real png").unwrap();
+        zw.finish().unwrap();
+    }
+    let err = import_skin_zip(&skins_dir, &corrupt_zip).unwrap_err();
+    assert!(matches!(err, SkinError::NoValidSprites));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn import_zip_strips_double_nested_wrapper_and_supports_overwrite() {
+    let root = std::env::temp_dir().join("desk_mate_double_wrap_test");
+    let skins_dir = root.join("skins");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&skins_dir).unwrap();
+
+    let zip_path = root.join("wrapped.dmskin");
+    {
+        let mut zw = ZipWriter::new(File::create(&zip_path).unwrap());
+        let opts = SimpleFileOptions::default();
+        zw.start_file("outer/inner_bot/skin.json", opts).unwrap();
+        zw.write_all(br#"{"name": "Inner Bot v1"}"#).unwrap();
+        zw.start_file("outer/inner_bot/sprites/type_00.png", opts)
+            .unwrap();
+        zw.write_all(&png_bytes([10, 200, 30, 255])).unwrap();
+        zw.finish().unwrap();
+    }
+
+    assert_eq!(
+        inspect_import_target_id(&zip_path).as_deref(),
+        Some("inner_bot")
+    );
+    let imp1 =
+        import_skin_zip_with_policy(&skins_dir, &zip_path, ImportConflictPolicy::KeepBoth).unwrap();
+    assert_eq!(imp1.id, "inner_bot");
+    assert_eq!(imp1.display_name, "Inner Bot v1");
+
+    // Overwrite same ID with updated package
+    {
+        let mut zw = ZipWriter::new(File::create(&zip_path).unwrap());
+        let opts = SimpleFileOptions::default();
+        zw.start_file("outer/inner_bot/skin.json", opts).unwrap();
+        zw.write_all(br#"{"name": "Inner Bot v2"}"#).unwrap();
+        zw.start_file("outer/inner_bot/sprites/type_00.png", opts)
+            .unwrap();
+        zw.write_all(&png_bytes([200, 20, 30, 255])).unwrap();
+        zw.finish().unwrap();
+    }
+    let imp2 = import_skin_zip_with_policy(&skins_dir, &zip_path, ImportConflictPolicy::Overwrite)
+        .unwrap();
+    assert_eq!(imp2.id, "inner_bot");
+    assert_eq!(imp2.display_name, "Inner Bot v2");
+    assert_eq!(discover_skins(&skins_dir).len(), 1);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn import_folder_and_loose_images_work() {
+    let root = std::env::temp_dir().join("desk_mate_folder_images_test");
+    let skins_dir = root.join("skins");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&skins_dir).unwrap();
+
+    // Windows "Extract All" style double-nested folder
+    let folder = root.join("my_folder").join("my_folder");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("idle.png"), png_bytes([50, 100, 200, 255])).unwrap();
+    fs::write(folder.join("typing.png"), png_bytes([80, 150, 240, 255])).unwrap();
+
+    let outer_folder = root.join("my_folder");
+    let imp_folder =
+        import_skin_folder(&skins_dir, &outer_folder, ImportConflictPolicy::KeepBoth).unwrap();
+    assert_eq!(imp_folder.id, "my_folder");
+    let loaded_folder = load_skin(&skins_dir, &imp_folder.id);
+    assert!(!loaded_folder.is_built_in);
+    assert_eq!(loaded_folder.sprites[Mood::Rest.index()].len(), 1);
+    assert_eq!(loaded_folder.sprites[Mood::Typing.index()].len(), 1);
+
+    // Loose arbitrary PNG images
+    let img_a = root.join("hero_01.png");
+    let img_b = root.join("hero_02.png");
+    fs::write(&img_a, png_bytes([200, 100, 50, 255])).unwrap();
+    fs::write(&img_b, png_bytes([220, 120, 70, 255])).unwrap();
+    let imp_imgs =
+        import_skin_images(&skins_dir, &[img_a, img_b], ImportConflictPolicy::KeepBoth).unwrap();
+    assert_eq!(imp_imgs.id, "hero_01");
+    let loaded_imgs = load_skin(&skins_dir, &imp_imgs.id);
+    assert!(!loaded_imgs.is_built_in);
+    assert_eq!(loaded_imgs.sprites[Mood::Typing.index()].len(), 2);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn export_dmskin_roundtrip_and_delete_skin() {
+    let root = std::env::temp_dir().join("desk_mate_export_delete_test");
+    let skins_dir = root.join("skins");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(skins_dir.join("demo").join("sprites")).unwrap();
+    fs::write(
+        skins_dir.join("demo").join("skin.json"),
+        br#"{"name": "Demo Export"}"#,
+    )
+    .unwrap();
+    fs::write(
+        skins_dir.join("demo").join("sprites").join("type_00.png"),
+        png_bytes([30, 180, 90, 255]),
+    )
+    .unwrap();
+
+    let pkg_path = root.join("demo.dmskin");
+    export_skin_archive(&skins_dir, "demo", &pkg_path).unwrap();
+    assert!(pkg_path.is_file());
+
+    delete_skin(&skins_dir, "demo").unwrap();
+    assert!(!skins_dir.join("demo").exists());
+
+    let reimported =
+        import_skin_zip_with_policy(&skins_dir, &pkg_path, ImportConflictPolicy::Overwrite)
+            .unwrap();
+    assert_eq!(reimported.id, "demo");
+    assert_eq!(reimported.display_name, "Demo Export");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn bundled_samples_seed_and_thumbnails_work() {
+    let root = std::env::temp_dir().join("desk_mate_samples_seed_test");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    let seeded = seed_bundled_samples_if_empty(&root);
+    assert_eq!(seeded.len(), 2);
+    // Second call is a no-op since skins already exist
+    assert!(seed_bundled_samples_if_empty(&root).is_empty());
+
+    let (builtin_thumb, builtin_px) = load_skin_thumbnail(&root, None, 72);
+    assert_eq!(builtin_thumb.len(), 72 * 72 * 4);
+    assert!(!builtin_px);
+
+    let (sample_thumb, sample_px) = load_bundled_sample_thumbnail("pixel_frog", 72).unwrap();
+    assert_eq!(sample_thumb.len(), 72 * 72 * 4);
+    assert!(sample_px);
 
     let _ = fs::remove_dir_all(&root);
 }

@@ -15,9 +15,10 @@ use desk_mate_editor::{
     BgRemoveMode, BgRemoveParams, BuiltInBgRemover, EditorEvent, EditorLaunchOptions,
 };
 use desk_mate_platform::{
-    detect_system_locale, enable_per_monitor_v2_dpi, find_and_focus_window, run_message_loop,
-    send_ipc_message, SingleInstanceGuard, TimerResolutionGuard, IPC_ADD_CHARACTER, IPC_APPLY_SKIN,
-    IPC_LANG_CHANGED, IPC_SKIN_SAVED,
+    detect_system_locale, enable_per_monitor_v2_dpi, find_and_focus_window, find_running_host_hwnd,
+    run_message_loop, send_ipc_message, SingleInstanceGuard, TimerResolutionGuard,
+    IPC_ADD_CHARACTER, IPC_APPLY_SKIN, IPC_IMPORT_PATH, IPC_LANG_CHANGED, IPC_SKIN_DELETED,
+    IPC_SKIN_SAVED,
 };
 use desk_mate_render::{render_frame_bgra, RenderParams};
 use desk_mate_skin::{default_skins_root, load_built_in, SkinPool};
@@ -36,16 +37,49 @@ fn main() {
         return;
     }
 
+    let initial_import_paths: Vec<PathBuf> = args
+        .iter()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+        .collect();
+
     enable_per_monitor_v2_dpi();
-    let Some(guard) = SingleInstanceGuard::acquire("DeskMate.SingleInstance", "DeskMate.BringBack")
-        .ok()
-        .flatten()
-    else {
-        return;
+    let guard = if !initial_import_paths.is_empty() {
+        match SingleInstanceGuard::acquire_silent("DeskMate.SingleInstance", "DeskMate.BringBack") {
+            Ok(Some(g)) => g,
+            Ok(None) => {
+                // Forward import path(s) to the already-running instance without triggering wake tip.
+                let mut host_hwnd = None;
+                for _ in 0..10 {
+                    if let Some(h) = find_running_host_hwnd() {
+                        host_hwnd = Some(h);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                if let Some(hwnd) = host_hwnd {
+                    for p in &initial_import_paths {
+                        send_ipc_message(hwnd, IPC_IMPORT_PATH, &p.to_string_lossy());
+                    }
+                }
+                return;
+            }
+            Err(_) => return,
+        }
+    } else {
+        let Some(g) = SingleInstanceGuard::acquire("DeskMate.SingleInstance", "DeskMate.BringBack")
+            .ok()
+            .flatten()
+        else {
+            return;
+        };
+        g
     };
 
     let _timer = TimerResolutionGuard::new(1);
-    app::start(guard);
+    app::start(guard, initial_import_paths);
     run_message_loop();
     app::shutdown();
 }
@@ -54,10 +88,14 @@ fn run_skin_editor_mode(args: &[String]) {
     let mut initial_skin: Option<String> = None;
     let mut lang_override: Option<Locale> = None;
     let mut notify_hwnd: isize = 0;
+    let mut start_in_gallery = false;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--gallery" => {
+                start_in_gallery = true;
+            }
             "--skin" => {
                 if let Some(val) = args.get(i + 1) {
                     if !val.is_empty() {
@@ -104,6 +142,7 @@ fn run_skin_editor_mode(args: &[String]) {
         skins_root,
         models_dir,
         initial_skin,
+        start_in_gallery,
         initial_locale,
         on_event: Box::new(move |ev| match ev {
             EditorEvent::SkinSaved(id) => send_ipc_message(notify_hwnd, IPC_SKIN_SAVED, &id),
@@ -111,6 +150,7 @@ fn run_skin_editor_mode(args: &[String]) {
             EditorEvent::AddCharacterWithSkin(id) => {
                 send_ipc_message(notify_hwnd, IPC_ADD_CHARACTER, &id)
             }
+            EditorEvent::SkinDeleted(id) => send_ipc_message(notify_hwnd, IPC_SKIN_DELETED, &id),
             EditorEvent::LanguageChanged(loc) => {
                 send_ipc_message(notify_hwnd, IPC_LANG_CHANGED, loc.code())
             }

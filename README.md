@@ -42,7 +42,17 @@ Mix built-in animations, hand-drawn illustrations, and crisp pixel art on the sa
 | :---: | :---: | :---: |
 | 32×32 Pixel Art (`pixelArt` + `autoFit`) | Illustrated PNG (`autoFit`) | Embedded animated GIF |
 
-> **Try it right now**: Download [`mochi_pup.zip`](examples/skins/mochi_pup.zip) or [`pixel_frog.zip`](examples/skins/pixel_frog.zip) from [`examples/skins/`](examples/skins/README.md) and **drag and drop the `.zip` straight onto a character** (or right-click → **Import Skin from ZIP...**). All showcase and sample assets are original MIT-licensed artwork.
+> **Try it right now**: Bundled sample skins (`Mochi Pup`, `Pixel Frog`) are automatically seeded on first launch — open right-click → **Open Skin Gallery...** to preview thumbnails and switch in one click. You can also **drag and drop a `.dmskin` package, `.zip` archive, unzipped folder, or PNG/GIF/JPG/WebP image** straight onto a character. All showcase and sample assets are original MIT-licensed artwork.
+
+---
+
+## Visual Skin Gallery & One-Click Apply
+
+Open right-click → **Open Skin Gallery...** to browse 72×72 thumbnail cards and apply, add, edit, export (`.dmskin`), or delete skins in one click. Bundled sample skins (`Mochi Pup`, `Pixel Frog`) are seeded on first launch, and dropping a `.dmskin`, `.zip`, unzipped folder, or PNG/GIF image onto the gallery or a character installs and applies it right away.
+
+<div align="center">
+  <img src="docs/assets/showcase_skin_gallery.png" width="740" alt="Desk Mate Skin Gallery showing thumbnail cards, drag-and-drop banner, and sample skins" />
+</div>
 
 ---
 
@@ -69,6 +79,12 @@ Have your own drawing, sprite sheet, or animated GIF? Open the built-in **Skin E
   - Run up to 12 independent characters simultaneously, each with its own skin, size, idle delay, always-on-top flag, position lock, and screen coordinates.
   - Automatic non-overlapping placement when adding characters and one-click `Arrange All`, `Show All`, and `Hide All` from the tray menu.
   - Shared `SkinPool` (`Arc` / `Weak`) avoids duplicating decoded sprite buffers across characters using the same skin.
+  - **Visual Skin Gallery & One-Click Apply**
+    - Browse 72×72 thumbnails of installed and bundled sample skins (`Mochi Pup`, `Pixel Frog`), and **Apply**, **Add**, **Edit**, **Export (`.dmskin`)**, or **Delete** (2-click confirm) in one place.
+    - Supports drag-and-drop for `.dmskin`, `.zip`, unzipped folders (auto-stripping nested wrappers), and loose images (`PNG`, `GIF`, `JPG`, `WebP`, `BMP`), with an **Overwrite / Keep Both / Cancel** prompt on name conflicts.
+  - **Double-Click `.dmskin` Packages & App Icon**
+    - Export shareable `.dmskin` packages directly from the Gallery or Skin Editor; with the Windows MSI installer, double-clicking a `.dmskin` file installs and applies it immediately.
+    - Embeds a multi-resolution (`16×16`–`256×256`) Desk Mate mascot icon into `desk-mate.exe`, the editor window, Start Menu shortcuts, and the MSI installer.
 - **Built-in GUI Skin Editor (On-Demand)**
   - Launched only when needed from the right-click or tray menu; closing it frees all editor GUI and GPU memory immediately.
   - Import PNG, JPG, WebP, BMP, or animated GIF (with automatic frame splitting and FPS suggestion) via drag-and-drop or file picker.
@@ -91,8 +107,8 @@ Have your own drawing, sprite sheet, or animated GIF? Open the built-in **Skin E
 
 Download from the GitHub Releases page:
 
-- **Windows Installer (recommended)**: `desk-mate-v1.1.1-x64.msi` — Per-user install to `%LOCALAPPDATA%\Programs\Desk Mate\` with a Start Menu shortcut and automatic upgrades (no admin prompt required).
-- **Portable Archive**: `desk-mate-v1.1.1-win64.zip` — Extract anywhere and run `desk-mate.exe` directly.
+- **Windows Installer (recommended)**: `desk-mate-v1.2.0-x64.msi` — Per-user install to `%LOCALAPPDATA%\Programs\Desk Mate\` with a Start Menu shortcut, `.dmskin` double-click file association, app icon, and automatic upgrades (no admin prompt required).
+- **Portable Archive**: `desk-mate-v1.2.0-win64.zip` — Extract anywhere and run `desk-mate.exe` directly.
 
 > **Note**: Because this open-source release is not code-signed, Windows SmartScreen may show a warning on first run. Click **More info → Run anyway** to launch.
 
@@ -102,8 +118,9 @@ Download from the GitHub Releases page:
 2. Drag the character anywhere on your screen.
 3. Right-click a character or the system tray icon (`^`) to:
    - **Add Character** (default or any skin inside `skins/`).
-   - **Open Skin Editor** to build or tweak skins visually.
-   - **Import Skin from ZIP...** to install and apply a shared skin `.zip` package in one click (or simply drag and drop a `.zip` directly onto a character).
+   - **Open Skin Gallery...** to browse thumbnails, apply or add skins in one click, delete unused skins, or export `.dmskin` packages.
+   - **Import Skin (.dmskin / .zip)...** to install and apply a shared package (double-click `.dmskin` when installed via MSI, or drag and drop a `.dmskin`, `.zip`, unzipped folder, or image directly onto a character).
+   - **Open Skin Editor** to build or tweak skins visually and export shareable `.dmskin` packages.
    - Adjust **Size** (5 presets: `40%`–`180%`, or hold `Ctrl + Mouse Wheel` over a character), **Idle Delay** (`0.5s` / `0.8s` / `1.5s` / `3.0s`), **Always on Top**, and **Lock Position**.
    - Switch **Language / 언어** (`System Default`, `한국어`, `English`) live.
 
@@ -137,7 +154,7 @@ cargo build --release
 # Run built-in self-test
 .\target\release\desk-mate.exe --self-test
 
-# Create portable release archive (dist/desk-mate-v1.1.1-win64.zip)
+# Create portable release archive (dist/desk-mate-v1.2.0-win64.zip)
 pwsh -File scripts/package.ps1
 
 # Build Windows MSI installer (requires WiX 5 CLI)
@@ -153,11 +170,11 @@ Desk Mate is organized as a 6-crate Cargo workspace. Every crate except `desk-ma
 | Crate | Purpose |
 | --- | --- |
 | `desk-mate-core` | State machine, 1.2s CPS window, 3-axis spring physics, config schema, layout algorithms, compile-time exhaustive `i18n` (`ko` / `en`) |
-| `desk-mate-skin` | `skins/` discovery, PNG/GIF decoding, `skin.json` parser, fallbacks, embedded default GIF skin, `Arc`/`Weak` `SkinPool` |
+| `desk-mate-skin` | `skins/` discovery, smart `.dmskin`/`.zip`/folder/image import & export, fast thumbnails, embedded default & sample skins, `Arc`/`Weak` `SkinPool` |
 | `desk-mate-render` | `tiny-skia` affine transforms, `Nearest`/`Bicubic` filtering, premultiplied BGRA compositing |
-| `desk-mate-editor` | On-demand `egui`/`wgpu`/`winit` skin editor, gap-closing background removal, Magic Wand, slicers, auto-trim, undo/redo, live preview |
-| `desk-mate-platform` | Isolated Win32 `unsafe` FFI wrapped in RAII types (`LayeredWindow`, `GlobalKeyHook`, `TrayIcon`, `SingleInstanceGuard`, `MessageHost`, IPC) |
-| `desk-mate-app` | Main executable (`desk-mate`), multi-character controller, dynamic menus, `--skin-editor` and `--self-test` modes |
+| `desk-mate-editor` | On-demand `egui`/`wgpu`/`winit` Skin Gallery & Editor, gap-closing background removal, Magic Wand, slicers, auto-trim, undo/redo, live preview |
+| `desk-mate-platform` | Isolated Win32 `unsafe` FFI wrapped in RAII types (`LayeredWindow`, `GlobalKeyHook`, `TrayIcon`, `SingleInstanceGuard`, `MessageHost`, multi-drop, IPC) |
+| `desk-mate-app` | Main executable (`desk-mate` with embedded mascot icon), multi-character controller, dynamic menus, `.dmskin` CLI/IPC handling, `--skin-editor` and `--self-test` modes |
 
 Design documents and requirements live in [docs/prd/00-overview.md](docs/prd/00-overview.md).
 

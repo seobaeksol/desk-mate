@@ -56,6 +56,7 @@ try {
     Copy-Item "README.ko.md" (Join-Path $stageDir "README.ko.md")
     Copy-Item "LICENSE" (Join-Path $stageDir "LICENSE")
     Copy-Item "docs\SKIN_GUIDE.md" (Join-Path $stageDir "SKIN_GUIDE.md")
+    Copy-Item "docs\SKIN_GUIDE.ko.md" (Join-Path $stageDir "SKIN_GUIDE.ko.md")
 
     Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
     $sizeMb = [math]::Round((Get-Item $zipPath).Length / 1MB, 2)

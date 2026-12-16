@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **Visual Skin Gallery**: Replaced the text-only editor start screen with a responsive thumbnail card gallery (`Open Skin Gallery...` / `스킨 보관함 열기`) featuring 72×72 previews, a drag-and-drop banner, one-click `Apply` / `Add` / `Edit` / `Export (.dmskin)` / 2-step `Delete`, and a **Sample Skins** section for re-installing deleted samples.
+- **`.dmskin` Package Association & Export**: Added `.dmskin` export from both the Skin Gallery and Skin Editor, CLI argument + silent single-instance IPC forwarding (`IPC_IMPORT_PATH`) for double-click installation, and per-user `.dmskin` file association in the WiX MSI installer (`installer/desk-mate.wxs`).
+- **Smart Multi-Format Skin Import**: Added `import_skin_folder`, `import_skin_images` (loose PNG/GIF/JPG/WebP/BMP), multi-file `WM_DROPFILES` support, double-nested wrapper folder stripping, expanded filename alias normalization, automatic fallback mapping to `type` for non-standard filenames, and an **Overwrite / Keep Both / Cancel** conflict dialog (`ImportConflictPolicy`).
+- **Bundled Sample Seeding on First Run**: Automatically seeds `Mochi Pup` and `Pixel Frog` into `skins/` on first launch when no custom skins exist yet.
+- **Multi-Resolution App Icon**: Generated `crates/desk-mate-app/assets/app_icon.ico` (`16×16`, `32×32`, `48×48`, `256×256`) from the built-in mascot, embedded it into `desk-mate.exe` via a zero-dependency `build.rs`, set the Skin Gallery/Editor window icon, and registered `AppIcon.ico` in the MSI installer.
+- **Bilingual Documentation Parity**: Added `docs/SKIN_GUIDE.ko.md`, translated `docs/SKIN_GUIDE.md` into English, and embedded `docs/assets/showcase_skin_gallery.png` in both READMEs and Skin Guides.
+
+### Fixed
+- **Eliminated Silent Built-in Fallback on Broken Imports**: Staged skin imports now verify that at least one valid sprite frame actually decodes via `try_load_skin_dir` before committing, returning `SkinError::NoValidSprites` with a clear error message instead of silently falling back to the built-in robot.
+- **Unsupported Drop Feedback**: Dropping unsupported files onto a character now shows a clear bilingual guidance popup instead of being silently ignored.
+
 ## [1.1.1] - 2026-12-14
 
 ### Fixed

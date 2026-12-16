@@ -6,6 +6,8 @@ pub const IPC_SKIN_SAVED: u32 = 1;
 pub const IPC_APPLY_SKIN: u32 = 2;
 pub const IPC_ADD_CHARACTER: u32 = 3;
 pub const IPC_LANG_CHANGED: u32 = 4;
+pub const IPC_IMPORT_PATH: u32 = 5;
+pub const IPC_SKIN_DELETED: u32 = 6;
 
 pub fn send_ipc_message(target_hwnd: isize, tag: u32, payload: &str) {
     if target_hwnd == 0 {

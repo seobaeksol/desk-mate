@@ -235,6 +235,33 @@ pub enum TextKey {
     EditorAutoNormalizeOnSave,
     TipAutoNormalizeOnSave,
     EditorSizeGuideLabel,
+    // Skin Gallery, .dmskin, folder/image drop & conflict UX
+    SkinOpenGallery,
+    SkinImportFolder,
+    DropUnsupportedTitle,
+    DropUnsupportedBody,
+    ImportConflictTitle,
+    EditorTabGallery,
+    EditorTabEditor,
+    GalleryTitle,
+    GallerySubtitle,
+    GalleryDropHint,
+    GalleryImportFileBtn,
+    GalleryImportFolderBtn,
+    GalleryCreateNewBtn,
+    GalleryApplyBtn,
+    GalleryAddCharBtn,
+    GalleryEditBtn,
+    GalleryExportBtn,
+    GalleryDeleteBtn,
+    GalleryConfirmDeleteBtn,
+    GalleryBuiltInBadge,
+    GallerySampleBadge,
+    GalleryInstallAndApplyBtn,
+    GalleryInstalledSection,
+    GallerySamplesSection,
+    EditorExportPackage,
+    TipExportPackage,
 }
 
 pub fn tr(locale: Locale, key: TextKey) -> &'static str {
@@ -252,10 +279,14 @@ pub fn tr(locale: Locale, key: TextKey) -> &'static str {
         (Locale::En, AddCharacter) => "Add Character",
         (Locale::Ko, SkinRefresh) => "현재 스킨 새로고침",
         (Locale::En, SkinRefresh) => "Reload Current Skin",
+        (Locale::Ko, SkinOpenGallery) => "스킨 보관함 열기 (미리보기)...",
+        (Locale::En, SkinOpenGallery) => "Open Skin Gallery...",
         (Locale::Ko, SkinOpenEditor) => "스킨 에디터 열기",
         (Locale::En, SkinOpenEditor) => "Open Skin Editor",
-        (Locale::Ko, SkinImportZip) => "ZIP에서 스킨 가져오기...",
-        (Locale::En, SkinImportZip) => "Import Skin from ZIP...",
+        (Locale::Ko, SkinImportZip) => "새 스킨 불러오기 (.dmskin / .zip)...",
+        (Locale::En, SkinImportZip) => "Import Skin (.dmskin / .zip)...",
+        (Locale::Ko, SkinImportFolder) => "폴더에서 스킨 불러오기...",
+        (Locale::En, SkinImportFolder) => "Import Skin from Folder...",
         (Locale::Ko, SkinOpenFolder) => "스킨 폴더 열기",
         (Locale::En, SkinOpenFolder) => "Open Skins Folder",
         (Locale::Ko, SkinExportTemplate) => "기본 스킨 파일로 내보내기",
@@ -320,10 +351,10 @@ pub fn tr(locale: Locale, key: TextKey) -> &'static str {
         (Locale::Ko, AboutTitle) => "Desk Mate 안내",
         (Locale::En, AboutTitle) => "About Desk Mate",
         (Locale::Ko, AboutBody) => {
-            "타이핑에 맞춰 바탕화면의 캐릭터가 함께 반응하는 앱이에요.\n키보드는 눌렸다는 신호만 사용하며, 입력 내용은 저장하거나 전송하지 않아요.\n\n[여러 캐릭터 띄우기]\n• 우클릭 → '새 캐릭터 추가'로 최대 12마리까지 띄울 수 있어요.\n• 각 캐릭터의 스킨, 크기, 위치, 항상 맨 위, 위치 고정을 따로 설정할 수 있어요.\n\n[나만의 스킨 만들기]\n• 메뉴에서 '스킨 에디터 열기'를 누르면 이미지나 GIF를 등록하고 배경을 지워 바로 스킨을 만들 수 있어요."
+            "타이핑에 맞춰 바탕화면의 캐릭터가 함께 반응하는 앱이에요.\n키보드는 눌렸다는 신호만 사용하며, 입력 내용은 저장하거나 전송하지 않아요.\n\n[새 스킨 쉽게 적용하기]\n• .dmskin 파일은 더블클릭 한 번으로 설치·적용됩니다.\n• .dmskin, .zip, 압축을 푼 폴더, PNG/GIF/JPG/WebP 이미지를 캐릭터 위로 끌어다 놓으면 바로 적용돼요.\n• 우클릭 → '스킨 보관함 열기'에서 썸네일로 스킨을 고르거나 샘플 스킨을 체험할 수 있어요.\n\n[여러 캐릭터 띄우기]\n• 우클릭 → '새 캐릭터 추가'로 최대 12마리까지 띄울 수 있어요.\n• 각 캐릭터의 스킨, 크기, 위치, 항상 맨 위, 위치 고정을 따로 설정할 수 있어요."
         }
         (Locale::En, AboutBody) => {
-            "A lightweight desktop companion that reacts to your typing.\nOnly key-press events are used; typed text is never recorded or sent over any network.\n\n[Multiple Characters]\n• Right-click → 'Add Character' to run up to 12 characters at once.\n• Each character keeps its own skin, size, position, topmost, and lock settings.\n\n[Custom Skins]\n• Open 'Skin Editor' from the menu to import images or GIFs, remove backgrounds, and apply your skin live."
+            "A lightweight desktop companion that reacts to your typing.\nOnly key-press events are used; typed text is never recorded or sent over any network.\n\n[Easy Skin Setup]\n• Double-click any .dmskin file to install and apply it immediately.\n• Drag and drop a .dmskin, .zip, unzipped folder, or PNG/GIF/JPG/WebP image onto a character.\n• Right-click → 'Open Skin Gallery' to browse thumbnails or try bundled sample skins.\n\n[Multiple Characters]\n• Right-click → 'Add Character' to run up to 12 characters at once.\n• Each character keeps its own skin, size, position, topmost, and lock settings."
         }
         (Locale::Ko, ExportSuccessTitle) => "템플릿 내보내기 완료",
         (Locale::En, ExportSuccessTitle) => "Template Exported",
@@ -647,6 +678,60 @@ pub fn tr(locale: Locale, key: TextKey) -> &'static str {
         (Locale::En, TipAutoNormalizeOnSave) => "Automatically trims dead margins and bottom-aligns frames when saving for uniform sizing.",
         (Locale::Ko, EditorSizeGuideLabel) => "점선: 표준 크기 기준",
         (Locale::En, EditorSizeGuideLabel) => "Dashed box: standard size",
+
+        // Skin Gallery, .dmskin, folder/image drop & conflict UX
+        (Locale::Ko, DropUnsupportedTitle) => "지원하지 않는 파일이에요",
+        (Locale::En, DropUnsupportedTitle) => "Unsupported File",
+        (Locale::Ko, DropUnsupportedBody) => {
+            "캐릭터 위에는 아래 파일을 끌어다 놓을 수 있어요:\n• 스킨 패키지 (.dmskin, .zip)\n• 압축을 푼 스킨 폴더\n• 이미지 / 애니메이션 (PNG, GIF, JPG, WebP, BMP)"
+        }
+        (Locale::En, DropUnsupportedBody) => {
+            "You can drop any of the following onto a character:\n• Skin package (.dmskin, .zip)\n• Unzipped skin folder\n• Images / animations (PNG, GIF, JPG, WebP, BMP)"
+        }
+        (Locale::Ko, ImportConflictTitle) => "같은 이름의 스킨이 이미 있어요",
+        (Locale::En, ImportConflictTitle) => "Skin Already Exists",
+        (Locale::Ko, EditorTabGallery) => "스킨 보관함",
+        (Locale::En, EditorTabGallery) => "Skin Gallery",
+        (Locale::Ko, EditorTabEditor) => "스킨 편집",
+        (Locale::En, EditorTabEditor) => "Skin Editor",
+        (Locale::Ko, GalleryTitle) => "스킨 보관함",
+        (Locale::En, GalleryTitle) => "Skin Gallery",
+        (Locale::Ko, GallerySubtitle) => "썸네일을 보고 클릭 한 번으로 적용하거나, 파일·폴더·이미지를 끌어다 놓으세요.",
+        (Locale::En, GallerySubtitle) => "Browse thumbnails to apply skins in one click, or drop packages, folders, or images here.",
+        (Locale::Ko, GalleryDropHint) => "여기로 .dmskin, .zip, 스킨 폴더 또는 PNG/GIF 이미지를 끌어다 놓으면 바로 설치·적용됩니다.",
+        (Locale::En, GalleryDropHint) => "Drop a .dmskin, .zip, skin folder, or PNG/GIF image here to install and apply.",
+        (Locale::Ko, GalleryImportFileBtn) => ".dmskin / .zip 가져오기",
+        (Locale::En, GalleryImportFileBtn) => "Import .dmskin / .zip",
+        (Locale::Ko, GalleryImportFolderBtn) => "폴더 가져오기",
+        (Locale::En, GalleryImportFolderBtn) => "Import Folder",
+        (Locale::Ko, GalleryCreateNewBtn) => "새 스킨 만들기",
+        (Locale::En, GalleryCreateNewBtn) => "Create New Skin",
+        (Locale::Ko, GalleryApplyBtn) => "적용",
+        (Locale::En, GalleryApplyBtn) => "Apply",
+        (Locale::Ko, GalleryAddCharBtn) => "추가",
+        (Locale::En, GalleryAddCharBtn) => "Add",
+        (Locale::Ko, GalleryEditBtn) => "편집",
+        (Locale::En, GalleryEditBtn) => "Edit",
+        (Locale::Ko, GalleryExportBtn) => "공유",
+        (Locale::En, GalleryExportBtn) => "Export",
+        (Locale::Ko, GalleryDeleteBtn) => "삭제",
+        (Locale::En, GalleryDeleteBtn) => "Delete",
+        (Locale::Ko, GalleryConfirmDeleteBtn) => "정말 삭제?",
+        (Locale::En, GalleryConfirmDeleteBtn) => "Confirm?",
+        (Locale::Ko, GalleryBuiltInBadge) => "내장",
+        (Locale::En, GalleryBuiltInBadge) => "Built-in",
+        (Locale::Ko, GallerySampleBadge) => "샘플",
+        (Locale::En, GallerySampleBadge) => "Sample",
+        (Locale::Ko, GalleryInstallAndApplyBtn) => "설치 및 적용",
+        (Locale::En, GalleryInstallAndApplyBtn) => "Install & Apply",
+        (Locale::Ko, GalleryInstalledSection) => "내 스킨",
+        (Locale::En, GalleryInstalledSection) => "My Skins",
+        (Locale::Ko, GallerySamplesSection) => "체험용 샘플 스킨",
+        (Locale::En, GallerySamplesSection) => "Sample Skins",
+        (Locale::Ko, EditorExportPackage) => "공유 파일 저장 (.dmskin)",
+        (Locale::En, EditorExportPackage) => "Export .dmskin",
+        (Locale::Ko, TipExportPackage) => "다른 사람에게 쉽게 공유할 수 있는 .dmskin 패키지로 내보냅니다. 받은 사람은 더블클릭만으로 설치할 수 있습니다.",
+        (Locale::En, TipExportPackage) => "Export as a shareable .dmskin package that others can install with a single double-click.",
     }
 }
 
@@ -746,7 +831,50 @@ pub fn fmt_import_zip_success(locale: Locale, display_name: &str) -> String {
 
 pub fn fmt_import_zip_error(locale: Locale, msg: &str) -> String {
     match locale {
-        Locale::Ko => format!("ZIP 스킨을 가져올 수 없어요:\n{msg}"),
-        Locale::En => format!("Could not import skin ZIP:\n{msg}"),
+        Locale::Ko => format!(
+            "스킨을 가져올 수 없어요. (.dmskin, .zip, 스킨 폴더, PNG/GIF/JPG/WebP 이미지를 확인해 주세요.)\n\n상세 오류: {msg}"
+        ),
+        Locale::En => format!(
+            "Could not import the skin. (Please check that it is a valid .dmskin, .zip, folder, or PNG/GIF/JPG/WebP image.)\n\nDetails: {msg}"
+        ),
+    }
+}
+
+pub fn fmt_import_conflict_body(locale: Locale, skin_name: &str) -> String {
+    match locale {
+        Locale::Ko => format!(
+            "'{skin_name}' 스킨이 이미 설치되어 있어요.\n\n• [예]: 기존 스킨을 새 파일로 덮어쓰기\n• [아니요]: 새 이름으로 따로 추가\n• [취소]: 가져오기 중단"
+        ),
+        Locale::En => format!(
+            "Skin '{skin_name}' is already installed.\n\n• [Yes]: Overwrite the existing skin\n• [No]: Keep both (save as a new copy)\n• [Cancel]: Cancel import"
+        ),
+    }
+}
+
+pub fn fmt_export_package_success(locale: Locale, path: &str) -> String {
+    match locale {
+        Locale::Ko => format!("공유 파일 저장 완료: {path}"),
+        Locale::En => format!("Exported package: {path}"),
+    }
+}
+
+pub fn fmt_gallery_applied_status(locale: Locale, name: &str) -> String {
+    match locale {
+        Locale::Ko => format!("'{name}' 스킨을 바탕화면에 적용했어요!"),
+        Locale::En => format!("Applied '{name}' to desktop character!"),
+    }
+}
+
+pub fn fmt_gallery_added_status(locale: Locale, name: &str) -> String {
+    match locale {
+        Locale::Ko => format!("'{name}' 캐릭터를 추가했어요!"),
+        Locale::En => format!("Added new '{name}' character!"),
+    }
+}
+
+pub fn fmt_gallery_deleted_status(locale: Locale, name: &str) -> String {
+    match locale {
+        Locale::Ko => format!("'{name}' 스킨을 삭제했어요."),
+        Locale::En => format!("Deleted skin '{name}'."),
     }
 }

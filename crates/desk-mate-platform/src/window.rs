@@ -29,7 +29,7 @@ pub enum WindowEventKind {
     Moved(i32, i32),
     RightClick(i32, i32),
     CtrlWheel(i32),
-    DroppedFile(PathBuf),
+    DroppedFiles(Vec<PathBuf>),
     CloseRequested,
 }
 
@@ -138,19 +138,22 @@ unsafe extern "system" fn wnd_proc(
             }
             WM_DROPFILES => {
                 let hdrop = wparam as HDROP;
-                let mut dropped: Option<PathBuf> = None;
-                let len = DragQueryFileW(hdrop, 0, std::ptr::null_mut(), 0);
-                if len > 0 {
-                    let mut buf = vec![0u16; (len + 1) as usize];
-                    let copied = DragQueryFileW(hdrop, 0, buf.as_mut_ptr(), len + 1);
-                    if copied > 0 {
-                        let s = String::from_utf16_lossy(&buf[..copied as usize]);
-                        dropped = Some(PathBuf::from(s));
+                let count = DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0);
+                let mut dropped = Vec::new();
+                for idx in 0..count.min(256) {
+                    let len = DragQueryFileW(hdrop, idx, std::ptr::null_mut(), 0);
+                    if len > 0 {
+                        let mut buf = vec![0u16; (len + 1) as usize];
+                        let copied = DragQueryFileW(hdrop, idx, buf.as_mut_ptr(), len + 1);
+                        if copied > 0 {
+                            let s = String::from_utf16_lossy(&buf[..copied as usize]);
+                            dropped.push(PathBuf::from(s));
+                        }
                     }
                 }
                 DragFinish(hdrop);
-                if let Some(path) = dropped {
-                    emit_window_event(data.id, WindowEventKind::DroppedFile(path));
+                if !dropped.is_empty() {
+                    emit_window_event(data.id, WindowEventKind::DroppedFiles(dropped));
                 }
                 0
             }
@@ -371,12 +374,15 @@ mod tests {
         let log_cb = log.clone();
         set_window_event_handler(Box::new(move |id, kind| {
             log_cb.borrow_mut().push(id);
-            if matches!(kind, WindowEventKind::DroppedFile(_)) {
+            if matches!(kind, WindowEventKind::DroppedFiles(_)) {
                 emit_window_event(2, WindowEventKind::RightClick(10, 20));
             }
         }));
 
-        emit_window_event(1, WindowEventKind::DroppedFile(PathBuf::from("skin.zip")));
+        emit_window_event(
+            1,
+            WindowEventKind::DroppedFiles(vec![PathBuf::from("skin.zip")]),
+        );
         clear_window_event_handler();
 
         assert_eq!(*log.borrow(), vec![1, 2]);

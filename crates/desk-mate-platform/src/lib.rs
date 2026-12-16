@@ -14,11 +14,17 @@ pub mod tray;
 pub mod window;
 
 pub use autostart::{is_autostart_enabled, set_autostart_enabled};
-pub use dialog::{open_path_in_explorer, show_info_dialog, show_warning_dialog};
+pub use dialog::{
+    open_path_in_explorer, show_conflict_dialog, show_info_dialog, show_warning_dialog,
+    ConflictChoice,
+};
 pub use dpi::{enable_per_monitor_v2_dpi, primary_dpi_scale, window_dpi_scale};
-pub use host::{run_message_loop, HostEvent, MessageHost, WM_APP_BRING_BACK};
+pub use host::{
+    find_running_host_hwnd, run_message_loop, HostEvent, MessageHost, WM_APP_BRING_BACK,
+};
 pub use ipc::{
-    send_ipc_message, IPC_ADD_CHARACTER, IPC_APPLY_SKIN, IPC_LANG_CHANGED, IPC_SKIN_SAVED,
+    send_ipc_message, IPC_ADD_CHARACTER, IPC_APPLY_SKIN, IPC_IMPORT_PATH, IPC_LANG_CHANGED,
+    IPC_SKIN_DELETED, IPC_SKIN_SAVED,
 };
 pub use key_hook::GlobalKeyHook;
 pub use locale::detect_system_locale;

@@ -1,13 +1,22 @@
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use desk_mate_core::{tr, CharacterEngine, KeyKind, Locale, Mood, TextKey};
+use desk_mate_core::{
+    fmt_export_package_success, fmt_gallery_added_status, fmt_gallery_applied_status,
+    fmt_gallery_deleted_status, fmt_import_conflict_body, tr, CharacterEngine, KeyKind, Locale,
+    Mood, TextKey,
+};
 use desk_mate_render::{render_frame_rgba, RenderParams};
 use desk_mate_skin::{
-    discover_skins, import_skin_zip, resize_square_rgba, unpremultiply_rgba, LoadedSkin,
+    bundled_sample_skins, delete_skin, discover_skins, export_skin_archive, import_skin_folder,
+    import_skin_images, import_skin_zip_with_policy, inspect_import_target_id,
+    install_bundled_sample, is_skin_archive_path, is_supported_image_path,
+    load_bundled_sample_thumbnail, load_skin_thumbnail, resize_square_rgba, unpremultiply_rgba,
+    ImportConflictPolicy, LoadedSkin,
 };
 use egui::{
     Color32, ColorImage, Context, CornerRadius, FontData, FontDefinitions, FontFamily,
@@ -19,7 +28,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{Icon, Window, WindowAttributes, WindowId};
 
 use crate::bg_remove::{
     apply_brush, flood_erase_at, has_local_ai_model, sample_corner_color, BackgroundRemover,
@@ -30,11 +39,19 @@ use crate::spritify::{auto_trim_and_align, decode_input_file, slice_auto_compone
 
 const MAX_UNDO_STEPS: usize = 25;
 const THUMB_SIZE: u32 = 48;
+const GALLERY_THUMB_SIZE: u32 = 72;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditorViewMode {
+    Gallery,
+    Editor,
+}
 
 pub enum EditorEvent {
     SkinSaved(String),
     ApplySkin(String),
     AddCharacterWithSkin(String),
+    SkinDeleted(String),
     LanguageChanged(Locale),
 }
 
@@ -42,6 +59,7 @@ pub struct EditorLaunchOptions {
     pub skins_root: PathBuf,
     pub models_dir: PathBuf,
     pub initial_skin: Option<String>,
+    pub start_in_gallery: bool,
     pub initial_locale: Locale,
     pub on_event: Box<dyn Fn(EditorEvent) + Send>,
 }
@@ -112,7 +130,7 @@ struct BgJobResult {
 
 struct EditorState {
     locale: Locale,
-    show_welcome: bool,
+    view_mode: EditorViewMode,
     project: EditorProject,
     selected_slot: SelectedSlot,
     selected_frame: usize,
@@ -153,6 +171,9 @@ struct EditorState {
     bg_rx: Receiver<BgJobResult>,
     processing: bool,
     discovered_skins: Vec<(String, String)>,
+    gallery_thumbs: HashMap<String, TextureHandle>,
+    gallery_thumbs_dirty: bool,
+    pending_delete_id: Option<String>,
     undo_stack: Vec<HistorySnapshot>,
     redo_stack: Vec<HistorySnapshot>,
 }
@@ -167,9 +188,14 @@ impl EditorState {
             .into_iter()
             .map(|s| (s.id, s.display_name))
             .collect();
+        let view_mode = if opts.start_in_gallery || opts.initial_skin.is_none() {
+            EditorViewMode::Gallery
+        } else {
+            EditorViewMode::Editor
+        };
         Self {
             locale: opts.initial_locale,
-            show_welcome: opts.initial_skin.is_none(),
+            view_mode,
             project,
             selected_slot: SelectedSlot::Mood(Mood::Typing),
             selected_frame: 0,
@@ -210,8 +236,81 @@ impl EditorState {
             bg_rx,
             processing: false,
             discovered_skins,
+            gallery_thumbs: HashMap::new(),
+            gallery_thumbs_dirty: true,
+            pending_delete_id: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+        }
+    }
+
+    fn refresh_gallery(&mut self, skins_root: &Path) {
+        self.discovered_skins = discover_skins(skins_root)
+            .into_iter()
+            .map(|s| (s.id, s.display_name))
+            .collect();
+        self.pending_delete_id = None;
+        self.gallery_thumbs_dirty = true;
+    }
+
+    fn rebuild_gallery_thumbs_if_dirty(&mut self, ctx: &Context, skins_root: &Path) {
+        if !self.gallery_thumbs_dirty {
+            return;
+        }
+        self.gallery_thumbs_dirty = false;
+        self.gallery_thumbs.clear();
+
+        // Built-in default thumbnail
+        let (bytes, pixel_art) = load_skin_thumbnail(skins_root, None, GALLERY_THUMB_SIZE);
+        let ci = ColorImage::from_rgba_unmultiplied(
+            [GALLERY_THUMB_SIZE as usize, GALLERY_THUMB_SIZE as usize],
+            &bytes,
+        );
+        let tex_opt = if pixel_art {
+            TextureOptions::NEAREST
+        } else {
+            TextureOptions::LINEAR
+        };
+        self.gallery_thumbs
+            .insert(String::new(), ctx.load_texture("gal_builtin", ci, tex_opt));
+
+        // Installed custom skin thumbnails
+        for (id, _) in &self.discovered_skins {
+            let (bytes, pixel_art) = load_skin_thumbnail(skins_root, Some(id), GALLERY_THUMB_SIZE);
+            let ci = ColorImage::from_rgba_unmultiplied(
+                [GALLERY_THUMB_SIZE as usize, GALLERY_THUMB_SIZE as usize],
+                &bytes,
+            );
+            let tex_opt = if pixel_art {
+                TextureOptions::NEAREST
+            } else {
+                TextureOptions::LINEAR
+            };
+            self.gallery_thumbs.insert(
+                id.clone(),
+                ctx.load_texture(format!("gal_{id}"), ci, tex_opt),
+            );
+        }
+
+        // Bundled sample thumbnails (for any samples not yet installed)
+        for sample in bundled_sample_skins() {
+            if let Some((bytes, pixel_art)) =
+                load_bundled_sample_thumbnail(sample.id, GALLERY_THUMB_SIZE)
+            {
+                let ci = ColorImage::from_rgba_unmultiplied(
+                    [GALLERY_THUMB_SIZE as usize, GALLERY_THUMB_SIZE as usize],
+                    &bytes,
+                );
+                let tex_opt = if pixel_art {
+                    TextureOptions::NEAREST
+                } else {
+                    TextureOptions::LINEAR
+                };
+                self.gallery_thumbs.insert(
+                    format!("sample:{}", sample.id),
+                    ctx.load_texture(format!("gal_sample_{}", sample.id), ci, tex_opt),
+                );
+            }
         }
     }
 
@@ -563,8 +662,11 @@ impl ApplicationHandler for EditorApp {
         if self.gfx.is_some() {
             return;
         }
+        let (icon_rgba, _) = load_skin_thumbnail(&self.opts.skins_root, None, 64);
+        let window_icon = Icon::from_rgba(icon_rgba, 64, 64).ok();
         let attrs = WindowAttributes::default()
             .with_title(tr(self.opts.initial_locale, TextKey::EditorWindowTitle))
+            .with_window_icon(window_icon)
             .with_inner_size(LogicalSize::new(1240.0, 800.0))
             .with_min_inner_size(LogicalSize::new(960.0, 640.0));
         let Ok(window) = event_loop.create_window(attrs) else {
@@ -606,7 +708,59 @@ impl ApplicationHandler for EditorApp {
                 }
             }
             WindowEvent::DroppedFile(path) => {
-                state.import_paths(vec![path]);
+                if state.view_mode == EditorViewMode::Gallery {
+                    import_path_in_gallery(state, &self.opts, &path);
+                } else if is_skin_archive_path(&path) {
+                    if let Some(policy) = resolve_editor_import_policy(
+                        &self.opts.skins_root,
+                        state.locale,
+                        inspect_import_target_id(&path).as_deref(),
+                    ) {
+                        match import_skin_zip_with_policy(&self.opts.skins_root, &path, policy) {
+                            Ok(imported) => {
+                                state.refresh_gallery(&self.opts.skins_root);
+                                state.project = EditorProject::load_from_skin(
+                                    &self.opts.skins_root,
+                                    Some(&imported.id),
+                                );
+                                state.selected_frame = 0;
+                                state.mark_all_dirty();
+                                state.status_text = Some(fmt_gallery_applied_status(
+                                    state.locale,
+                                    &imported.display_name,
+                                ));
+                                (self.opts.on_event)(EditorEvent::ApplySkin(imported.id));
+                            }
+                            Err(err) => state.status_text = Some(err.to_string()),
+                        }
+                    }
+                } else if path.is_dir() {
+                    if let Some(policy) = resolve_editor_import_policy(
+                        &self.opts.skins_root,
+                        state.locale,
+                        inspect_import_target_id(&path).as_deref(),
+                    ) {
+                        match import_skin_folder(&self.opts.skins_root, &path, policy) {
+                            Ok(imported) => {
+                                state.refresh_gallery(&self.opts.skins_root);
+                                state.project = EditorProject::load_from_skin(
+                                    &self.opts.skins_root,
+                                    Some(&imported.id),
+                                );
+                                state.selected_frame = 0;
+                                state.mark_all_dirty();
+                                state.status_text = Some(fmt_gallery_applied_status(
+                                    state.locale,
+                                    &imported.display_name,
+                                ));
+                                (self.opts.on_event)(EditorEvent::ApplySkin(imported.id));
+                            }
+                            Err(err) => state.status_text = Some(err.to_string()),
+                        }
+                    }
+                } else {
+                    state.import_paths(vec![path]);
+                }
                 gfx.window.request_redraw();
             }
             WindowEvent::KeyboardInput {
@@ -813,6 +967,9 @@ fn render_editor_frame(gfx: &mut GfxState, state: &mut EditorState, opts: &Edito
     }
 
     state.rebuild_thumbs_if_dirty(&gfx.egui_ctx);
+    if state.view_mode == EditorViewMode::Gallery {
+        state.rebuild_gallery_thumbs_if_dirty(&gfx.egui_ctx, &opts.skins_root);
+    }
 
     let full_output = gfx.egui_ctx.run(raw_input, |ctx| {
         draw_editor_ui(ctx, state, opts, locale);
@@ -932,92 +1089,168 @@ fn draw_editor_ui(
     egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(tr(locale, TextKey::EditorNewSkin))
-                .on_hover_text(tr(locale, TextKey::TipNewSkin))
-                .clicked()
-            {
-                state.push_undo();
-                state.show_welcome = false;
-                state.project = EditorProject::default();
-                state.selected_frame = 0;
-                state.canvas_zoom = 1.0;
-                state.canvas_pan = Vec2::ZERO;
-                state.last_saved_id = None;
+            let in_gallery = state.view_mode == EditorViewMode::Gallery;
+            let gal_btn = egui::Button::new(
+                egui::RichText::new(tr(locale, TextKey::EditorTabGallery)).strong(),
+            )
+            .selected(in_gallery);
+            if ui.add(gal_btn).clicked() {
+                state.view_mode = EditorViewMode::Gallery;
+                state.refresh_gallery(&opts.skins_root);
+            }
+            let ed_btn = egui::Button::new(
+                egui::RichText::new(tr(locale, TextKey::EditorTabEditor)).strong(),
+            )
+            .selected(!in_gallery);
+            if ui.add(ed_btn).clicked() {
+                state.view_mode = EditorViewMode::Editor;
                 state.mark_all_dirty();
             }
 
-            egui::ComboBox::from_id_salt("load_skin_combo")
-                .selected_text(tr(locale, TextKey::EditorLoadSkin))
-                .show_ui(ui, |ui| {
-                    if ui.button(tr(locale, TextKey::DefaultSkinName)).clicked() {
-                        state.push_undo();
-                        state.show_welcome = false;
-                        state.project = EditorProject::load_from_skin(&opts.skins_root, None);
-                        state.selected_frame = 0;
-                        state.canvas_zoom = 1.0;
-                        state.canvas_pan = Vec2::ZERO;
-                        state.mark_all_dirty();
-                    }
-                    let skins = state.discovered_skins.clone();
-                    for (id, display) in skins {
-                        if ui.button(&display).clicked() {
+            if !in_gallery {
+                ui.separator();
+                if ui
+                    .button(tr(locale, TextKey::EditorNewSkin))
+                    .on_hover_text(tr(locale, TextKey::TipNewSkin))
+                    .clicked()
+                {
+                    state.push_undo();
+                    state.view_mode = EditorViewMode::Editor;
+                    state.project = EditorProject::default();
+                    state.selected_frame = 0;
+                    state.canvas_zoom = 1.0;
+                    state.canvas_pan = Vec2::ZERO;
+                    state.last_saved_id = None;
+                    state.mark_all_dirty();
+                }
+
+                egui::ComboBox::from_id_salt("load_skin_combo")
+                    .selected_text(tr(locale, TextKey::EditorLoadSkin))
+                    .show_ui(ui, |ui| {
+                        if ui.button(tr(locale, TextKey::DefaultSkinName)).clicked() {
                             state.push_undo();
-                            state.show_welcome = false;
-                            state.project =
-                                EditorProject::load_from_skin(&opts.skins_root, Some(&id));
+                            state.view_mode = EditorViewMode::Editor;
+                            state.project = EditorProject::load_from_skin(&opts.skins_root, None);
                             state.selected_frame = 0;
                             state.canvas_zoom = 1.0;
                             state.canvas_pan = Vec2::ZERO;
                             state.mark_all_dirty();
                         }
+                        let skins = state.discovered_skins.clone();
+                        for (id, display) in skins {
+                            if ui.button(&display).clicked() {
+                                state.push_undo();
+                                state.view_mode = EditorViewMode::Editor;
+                                state.project =
+                                    EditorProject::load_from_skin(&opts.skins_root, Some(&id));
+                                state.selected_frame = 0;
+                                state.canvas_zoom = 1.0;
+                                state.canvas_pan = Vec2::ZERO;
+                                state.mark_all_dirty();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(tr(locale, TextKey::TipLoadSkin));
+
+                ui.separator();
+                let can_undo = !state.undo_stack.is_empty();
+                let can_redo = !state.redo_stack.is_empty();
+                if ui
+                    .add_enabled(
+                        can_undo,
+                        egui::Button::new(format!("↩ {}", tr(locale, TextKey::EditorUndo))),
+                    )
+                    .on_hover_text(tr(locale, TextKey::TipUndo))
+                    .clicked()
+                {
+                    state.undo();
+                }
+                if ui
+                    .add_enabled(
+                        can_redo,
+                        egui::Button::new(format!("↪ {}", tr(locale, TextKey::EditorRedo))),
+                    )
+                    .on_hover_text(tr(locale, TextKey::TipRedo))
+                    .clicked()
+                {
+                    state.redo();
+                }
+                if ui
+                    .button(tr(locale, TextKey::EditorClearAll))
+                    .on_hover_text(tr(locale, TextKey::TipClearAll))
+                    .clicked()
+                {
+                    state.clear_all_slots();
+                }
+
+                ui.separator();
+                ui.label(tr(locale, TextKey::EditorSkinName))
+                    .on_hover_text(tr(locale, TextKey::TipSkinName));
+                let mut name_buf = state.project.config.name.clone().unwrap_or_default();
+                if ui
+                    .add(egui::TextEdit::singleline(&mut name_buf).desired_width(140.0))
+                    .on_hover_text(tr(locale, TextKey::TipSkinName))
+                    .changed()
+                {
+                    state.project.skin_id = EditorProject::sanitize_skin_id(&name_buf);
+                    state.project.config.name = Some(name_buf);
+                }
+
+                ui.checkbox(
+                    &mut state.auto_normalize_on_save,
+                    tr(locale, TextKey::EditorAutoNormalizeOnSave),
+                )
+                .on_hover_text(tr(locale, TextKey::TipAutoNormalizeOnSave));
+
+                let save_btn = egui::Button::new(
+                    egui::RichText::new(tr(locale, TextKey::EditorSaveAndApply))
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(Color32::from_rgb(56, 130, 214));
+                if ui
+                    .add(save_btn)
+                    .on_hover_text(tr(locale, TextKey::TipSaveAndApply))
+                    .clicked()
+                {
+                    if let Some(saved_id) = save_current_project(state, opts, locale) {
+                        (opts.on_event)(EditorEvent::SkinSaved(saved_id));
                     }
-                })
-                .response
-                .on_hover_text(tr(locale, TextKey::TipLoadSkin));
+                }
 
-            ui.separator();
-            let can_undo = !state.undo_stack.is_empty();
-            let can_redo = !state.redo_stack.is_empty();
-            if ui
-                .add_enabled(
-                    can_undo,
-                    egui::Button::new(format!("↩ {}", tr(locale, TextKey::EditorUndo))),
-                )
-                .on_hover_text(tr(locale, TextKey::TipUndo))
-                .clicked()
-            {
-                state.undo();
-            }
-            if ui
-                .add_enabled(
-                    can_redo,
-                    egui::Button::new(format!("↪ {}", tr(locale, TextKey::EditorRedo))),
-                )
-                .on_hover_text(tr(locale, TextKey::TipRedo))
-                .clicked()
-            {
-                state.redo();
-            }
-            if ui
-                .button(tr(locale, TextKey::EditorClearAll))
-                .on_hover_text(tr(locale, TextKey::TipClearAll))
-                .clicked()
-            {
-                state.clear_all_slots();
-            }
+                if ui
+                    .button(tr(locale, TextKey::EditorExportPackage))
+                    .on_hover_text(tr(locale, TextKey::TipExportPackage))
+                    .clicked()
+                {
+                    let has_frames = state.project.mood_frames.iter().any(|l| !l.is_empty());
+                    let target_id = if has_frames {
+                        save_current_project(state, opts, locale)
+                    } else {
+                        state.last_saved_id.clone()
+                    };
+                    if let Some(id) = target_id {
+                        export_skin_dialog(state, &opts.skins_root, &id, locale);
+                    }
+                }
 
-            ui.separator();
-            ui.label(tr(locale, TextKey::EditorSkinName))
-                .on_hover_text(tr(locale, TextKey::TipSkinName));
-            let mut name_buf = state.project.config.name.clone().unwrap_or_default();
-            if ui
-                .add(egui::TextEdit::singleline(&mut name_buf).desired_width(140.0))
-                .on_hover_text(tr(locale, TextKey::TipSkinName))
-                .changed()
-            {
-                state.project.skin_id = EditorProject::sanitize_skin_id(&name_buf);
-                state.project.config.name = Some(name_buf);
+                if let Some(saved) = state.last_saved_id.clone() {
+                    if ui
+                        .button(tr(locale, TextKey::EditorApplyToCurrent))
+                        .on_hover_text(tr(locale, TextKey::TipApplyToCurrent))
+                        .clicked()
+                    {
+                        (opts.on_event)(EditorEvent::ApplySkin(saved.clone()));
+                    }
+                    if ui
+                        .button(tr(locale, TextKey::EditorAddAsCharacter))
+                        .on_hover_text(tr(locale, TextKey::TipAddAsCharacter))
+                        .clicked()
+                    {
+                        (opts.on_event)(EditorEvent::AddCharacterWithSkin(saved));
+                    }
+                }
             }
 
             ui.separator();
@@ -1038,71 +1271,6 @@ fn draw_editor_ui(
                 (opts.on_event)(EditorEvent::LanguageChanged(next));
             }
 
-            ui.checkbox(
-                &mut state.auto_normalize_on_save,
-                tr(locale, TextKey::EditorAutoNormalizeOnSave),
-            )
-            .on_hover_text(tr(locale, TextKey::TipAutoNormalizeOnSave));
-
-            let save_btn = egui::Button::new(
-                egui::RichText::new(tr(locale, TextKey::EditorSaveAndApply))
-                    .strong()
-                    .color(Color32::WHITE),
-            )
-            .fill(Color32::from_rgb(56, 130, 214));
-            if ui
-                .add(save_btn)
-                .on_hover_text(tr(locale, TextKey::TipSaveAndApply))
-                .clicked()
-            {
-                if state.auto_normalize_on_save {
-                    let pixel_art = state.project.config.pixel_art;
-                    let max_dim = state.max_output_dim;
-                    for m in Mood::ALL {
-                        let list = &mut state.project.mood_frames[m.index()];
-                        if !list.is_empty() {
-                            let raw: Vec<RgbaImage> =
-                                list.iter().map(|f| f.processed.clone()).collect();
-                            let aligned = auto_trim_and_align(&raw, max_dim, pixel_art);
-                            *list = aligned.into_iter().map(EditableFrame::from_image).collect();
-                        }
-                    }
-                    state.mark_all_dirty();
-                }
-                match state.project.save_atomic(&opts.skins_root) {
-                    Ok(saved_id) => {
-                        state.last_saved_id = Some(saved_id.clone());
-                        state.status_text =
-                            Some(tr(locale, TextKey::EditorSavedStatus).to_string());
-                        state.discovered_skins = discover_skins(&opts.skins_root)
-                            .into_iter()
-                            .map(|s| (s.id, s.display_name))
-                            .collect();
-                        (opts.on_event)(EditorEvent::SkinSaved(saved_id));
-                    }
-                    Err(e) => {
-                        state.status_text = Some(e.to_string());
-                    }
-                }
-            }
-
-            if let Some(saved) = state.last_saved_id.clone() {
-                if ui
-                    .button(tr(locale, TextKey::EditorApplyToCurrent))
-                    .on_hover_text(tr(locale, TextKey::TipApplyToCurrent))
-                    .clicked()
-                {
-                    (opts.on_event)(EditorEvent::ApplySkin(saved.clone()));
-                }
-                if ui
-                    .button(tr(locale, TextKey::EditorAddAsCharacter))
-                    .on_hover_text(tr(locale, TextKey::TipAddAsCharacter))
-                    .clicked()
-                {
-                    (opts.on_event)(EditorEvent::AddCharacterWithSkin(saved));
-                }
-            }
-
             if let Some(ref status) = state.status_text {
                 ui.colored_label(Color32::from_rgb(130, 220, 150), status);
             }
@@ -1110,9 +1278,9 @@ fn draw_editor_ui(
         ui.add_space(2.0);
     });
 
-    // Welcome / Start Picker Screen when opened without a target skin
-    if state.show_welcome {
-        draw_welcome_screen(ctx, state, opts, locale);
+    // Visual Skin Gallery view
+    if state.view_mode == EditorViewMode::Gallery {
+        draw_gallery_view(ctx, state, opts, locale);
         return;
     }
 
@@ -2047,140 +2215,548 @@ fn draw_spritify_tab(ui: &mut egui::Ui, state: &mut EditorState, locale: Locale)
     });
 }
 
-fn draw_welcome_screen(
+fn save_current_project(
+    state: &mut EditorState,
+    opts: &EditorLaunchOptions,
+    locale: Locale,
+) -> Option<String> {
+    if state.auto_normalize_on_save {
+        let pixel_art = state.project.config.pixel_art;
+        let max_dim = state.max_output_dim;
+        for m in Mood::ALL {
+            let list = &mut state.project.mood_frames[m.index()];
+            if !list.is_empty() {
+                let raw: Vec<RgbaImage> = list.iter().map(|f| f.processed.clone()).collect();
+                let aligned = auto_trim_and_align(&raw, max_dim, pixel_art);
+                *list = aligned.into_iter().map(EditableFrame::from_image).collect();
+            }
+        }
+        state.mark_all_dirty();
+    }
+    match state.project.save_atomic(&opts.skins_root) {
+        Ok(saved_id) => {
+            state.last_saved_id = Some(saved_id.clone());
+            state.status_text = Some(tr(locale, TextKey::EditorSavedStatus).to_string());
+            state.refresh_gallery(&opts.skins_root);
+            Some(saved_id)
+        }
+        Err(e) => {
+            state.status_text = Some(e.to_string());
+            None
+        }
+    }
+}
+
+fn export_skin_dialog(state: &mut EditorState, skins_root: &Path, skin_id: &str, locale: Locale) {
+    let default_name = format!("{skin_id}.dmskin");
+    if let Some(dest) = rfd::FileDialog::new()
+        .set_file_name(&default_name)
+        .add_filter("Desk Mate Skin", &["dmskin"])
+        .add_filter("ZIP Archive", &["zip"])
+        .save_file()
+    {
+        match export_skin_archive(skins_root, skin_id, &dest) {
+            Ok(()) => {
+                state.status_text =
+                    Some(fmt_export_package_success(locale, &dest.to_string_lossy()));
+            }
+            Err(err) => {
+                state.status_text = Some(err.to_string());
+            }
+        }
+    }
+}
+
+fn resolve_editor_import_policy(
+    skins_root: &Path,
+    locale: Locale,
+    candidate_id: Option<&str>,
+) -> Option<ImportConflictPolicy> {
+    let Some(id) = candidate_id else {
+        return Some(ImportConflictPolicy::KeepBoth);
+    };
+    if !skins_root.join(id).exists() {
+        return Some(ImportConflictPolicy::KeepBoth);
+    }
+    let res = rfd::MessageDialog::new()
+        .set_title(tr(locale, TextKey::ImportConflictTitle))
+        .set_description(fmt_import_conflict_body(locale, id))
+        .set_buttons(rfd::MessageButtons::YesNoCancel)
+        .show();
+    match res {
+        rfd::MessageDialogResult::Yes => Some(ImportConflictPolicy::Overwrite),
+        rfd::MessageDialogResult::No => Some(ImportConflictPolicy::KeepBoth),
+        _ => None,
+    }
+}
+
+fn import_path_in_gallery(state: &mut EditorState, opts: &EditorLaunchOptions, path: &Path) {
+    let locale = state.locale;
+    let res = if is_skin_archive_path(path) {
+        let Some(policy) = resolve_editor_import_policy(
+            &opts.skins_root,
+            locale,
+            inspect_import_target_id(path).as_deref(),
+        ) else {
+            return;
+        };
+        import_skin_zip_with_policy(&opts.skins_root, path, policy)
+    } else if path.is_dir() {
+        let Some(policy) = resolve_editor_import_policy(
+            &opts.skins_root,
+            locale,
+            inspect_import_target_id(path).as_deref(),
+        ) else {
+            return;
+        };
+        import_skin_folder(&opts.skins_root, path, policy)
+    } else if is_supported_image_path(path) {
+        let Some(policy) = resolve_editor_import_policy(
+            &opts.skins_root,
+            locale,
+            inspect_import_target_id(path).as_deref(),
+        ) else {
+            return;
+        };
+        import_skin_images(&opts.skins_root, &[path.to_path_buf()], policy)
+    } else {
+        state.status_text = Some(tr(locale, TextKey::DropUnsupportedTitle).to_string());
+        return;
+    };
+
+    match res {
+        Ok(imported) => {
+            state.refresh_gallery(&opts.skins_root);
+            state.status_text = Some(fmt_gallery_applied_status(locale, &imported.display_name));
+            (opts.on_event)(EditorEvent::ApplySkin(imported.id));
+        }
+        Err(err) => {
+            state.status_text = Some(err.to_string());
+        }
+    }
+}
+
+fn draw_gallery_thumb(ui: &mut egui::Ui, tex: Option<&TextureHandle>) {
+    let size = Vec2::splat(GALLERY_THUMB_SIZE as f32);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    draw_checkerboard(ui.painter(), rect);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0_f32, Color32::from_gray(85)),
+        egui::StrokeKind::Inside,
+    );
+    if let Some(t) = tex {
+        ui.painter().image(
+            t.id(),
+            rect.shrink(3.0),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+}
+
+fn draw_gallery_view(
     ctx: &Context,
     state: &mut EditorState,
     opts: &EditorLaunchOptions,
     locale: Locale,
 ) {
     egui::CentralPanel::default().show(ctx, |ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(64.0);
-            ui.heading(
-                egui::RichText::new(tr(locale, TextKey::EditorWelcomeTitle))
-                    .size(26.0)
-                    .strong(),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(tr(locale, TextKey::EditorWelcomeSubtitle))
-                    .size(15.0)
-                    .color(Color32::from_gray(185)),
-            );
-            ui.add_space(28.0);
-
-            ui.allocate_ui(Vec2::new(720.0, 220.0), |ui| {
-                ui.columns(3, |cols| {
-                    // Card 1: New Skin
-                    let card_frame = egui::Frame::NONE
-                        .fill(Color32::from_gray(38))
-                        .stroke(Stroke::new(1.0_f32, Color32::from_gray(75)))
-                        .corner_radius(CornerRadius::same(10))
-                        .inner_margin(16.0);
-                    card_frame.show(&mut cols[0], |ui| {
-                        ui.set_min_height(150.0);
-                        ui.heading(tr(locale, TextKey::EditorWelcomeNewTitle));
-                        ui.add_space(8.0);
-                        ui.label(tr(locale, TextKey::EditorWelcomeNewDesc));
-                        ui.add_space(16.0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(tr(locale, TextKey::EditorNewSkin))
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(Color32::from_rgb(56, 130, 214))
-                                .min_size(Vec2::new(ui.available_width(), 32.0)),
-                            )
-                            .clicked()
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.heading(
+                        egui::RichText::new(tr(locale, TextKey::GalleryTitle))
+                            .size(24.0)
+                            .strong(),
+                    );
+                    ui.label(
+                        egui::RichText::new(tr(locale, TextKey::GallerySubtitle))
+                            .color(Color32::from_gray(180)),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let new_btn = egui::Button::new(
+                        egui::RichText::new(tr(locale, TextKey::GalleryCreateNewBtn))
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(Color32::from_rgb(56, 130, 214))
+                    .min_size(Vec2::new(120.0, 32.0));
+                    if ui.add(new_btn).clicked() {
+                        state.project = EditorProject::default();
+                        state.selected_slot = SelectedSlot::Mood(Mood::Typing);
+                        state.selected_frame = 0;
+                        state.view_mode = EditorViewMode::Editor;
+                        state.mark_all_dirty();
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(tr(locale, TextKey::GalleryImportFolderBtn))
+                                .min_size(Vec2::new(110.0, 32.0)),
+                        )
+                        .clicked()
+                    {
+                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            import_path_in_gallery(state, opts, &folder);
+                        }
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(tr(locale, TextKey::GalleryImportFileBtn))
+                                .min_size(Vec2::new(150.0, 32.0)),
+                        )
+                        .clicked()
+                    {
+                        if let Some(file) = rfd::FileDialog::new()
+                            .add_filter("Desk Mate Skin / ZIP", &["dmskin", "zip"])
+                            .pick_file()
                         {
-                            state.project = EditorProject::default();
-                            state.selected_slot = SelectedSlot::Mood(Mood::Typing);
-                            state.selected_frame = 0;
-                            state.show_welcome = false;
-                            state.mark_all_dirty();
+                            import_path_in_gallery(state, opts, &file);
                         }
-                    });
-
-                    // Card 2: Import ZIP
-                    card_frame.show(&mut cols[1], |ui| {
-                        ui.set_min_height(150.0);
-                        ui.heading(tr(locale, TextKey::EditorWelcomeZipTitle));
-                        ui.add_space(8.0);
-                        ui.label(tr(locale, TextKey::EditorWelcomeZipDesc));
-                        ui.add_space(16.0);
-                        if ui
-                            .add(
-                                egui::Button::new(tr(locale, TextKey::SkinImportZip))
-                                    .min_size(Vec2::new(ui.available_width(), 32.0)),
-                            )
-                            .clicked()
-                        {
-                            if let Some(zip_path) = rfd::FileDialog::new()
-                                .add_filter("Skin ZIP", &["zip"])
-                                .pick_file()
-                            {
-                                match import_skin_zip(&opts.skins_root, &zip_path) {
-                                    Ok(imported) => {
-                                        state.discovered_skins = discover_skins(&opts.skins_root)
-                                            .into_iter()
-                                            .map(|s| (s.id, s.display_name))
-                                            .collect();
-                                        state.project = EditorProject::load_from_skin(
-                                            &opts.skins_root,
-                                            Some(&imported.id),
-                                        );
-                                        state.selected_frame = 0;
-                                        state.show_welcome = false;
-                                        state.mark_all_dirty();
-                                    }
-                                    Err(err) => {
-                                        state.status_text = Some(err.to_string());
-                                    }
-                                }
-                            }
-                        }
-                    });
-
-                    // Card 3: Edit Existing
-                    card_frame.show(&mut cols[2], |ui| {
-                        ui.set_min_height(150.0);
-                        ui.heading(tr(locale, TextKey::EditorWelcomeExistingTitle));
-                        ui.add_space(8.0);
-                        ui.label(tr(locale, TextKey::EditorWelcomeExistingDesc));
-                        ui.add_space(10.0);
-                        if ui
-                            .add(
-                                egui::Button::new(tr(locale, TextKey::DefaultSkinName))
-                                    .min_size(Vec2::new(ui.available_width(), 26.0)),
-                            )
-                            .clicked()
-                        {
-                            state.project = EditorProject::load_from_skin(&opts.skins_root, None);
-                            state.selected_frame = 0;
-                            state.show_welcome = false;
-                            state.mark_all_dirty();
-                        }
-                        let skins = state.discovered_skins.clone();
-                        for (id, display) in skins.into_iter().take(4) {
-                            if ui
-                                .add(
-                                    egui::Button::new(&display)
-                                        .min_size(Vec2::new(ui.available_width(), 24.0)),
-                                )
-                                .clicked()
-                            {
-                                state.project =
-                                    EditorProject::load_from_skin(&opts.skins_root, Some(&id));
-                                state.selected_frame = 0;
-                                state.show_welcome = false;
-                                state.mark_all_dirty();
-                            }
-                        }
-                    });
+                    }
                 });
             });
+
+            ui.add_space(12.0);
+            // Drop zone banner
+            let (drop_rect, _) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width().max(200.0), 42.0),
+                Sense::hover(),
+            );
+            ui.painter()
+                .rect_filled(drop_rect, CornerRadius::same(8), Color32::from_gray(34));
+            draw_dashed_rect(
+                ui.painter(),
+                drop_rect.shrink(1.0),
+                Stroke::new(1.5_f32, Color32::from_rgb(90, 145, 210)),
+            );
+            ui.painter().text(
+                drop_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                tr(locale, TextKey::GalleryDropHint),
+                egui::FontId::proportional(13.5),
+                Color32::from_gray(205),
+            );
+
+            ui.add_space(18.0);
+            ui.heading(tr(locale, TextKey::GalleryInstalledSection));
+            ui.add_space(8.0);
+
+            let card_frame = egui::Frame::NONE
+                .fill(Color32::from_gray(38))
+                .stroke(Stroke::new(1.0_f32, Color32::from_gray(75)))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(12.0);
+
+            const CARD_W: f32 = 286.0;
+            const CARD_GAP: f32 = 12.0;
+            let cols = ((ui.available_width() + CARD_GAP) / (CARD_W + CARD_GAP))
+                .floor()
+                .max(1.0) as usize;
+
+            enum GalleryCard {
+                BuiltIn,
+                Custom { id: String, display: String },
+            }
+
+            let skins = state.discovered_skins.clone();
+            let mut cards = Vec::with_capacity(1 + skins.len());
+            cards.push(GalleryCard::BuiltIn);
+            for (id, display) in &skins {
+                cards.push(GalleryCard::Custom {
+                    id: id.clone(),
+                    display: display.clone(),
+                });
+            }
+
+            for row in cards.chunks(cols) {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(CARD_GAP, CARD_GAP);
+                    for card in row {
+                        card_frame.show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(CARD_W - 24.0);
+                                ui.set_min_height(114.0);
+                                match card {
+                                    GalleryCard::BuiltIn => {
+                                        ui.horizontal(|ui| {
+                                            draw_gallery_thumb(ui, state.gallery_thumbs.get(""));
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(tr(
+                                                        locale,
+                                                        TextKey::DefaultSkinName,
+                                                    ))
+                                                    .strong()
+                                                    .size(15.0),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(tr(
+                                                        locale,
+                                                        TextKey::GalleryBuiltInBadge,
+                                                    ))
+                                                    .small()
+                                                    .color(Color32::from_rgb(130, 190, 255)),
+                                                );
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let apply_btn = egui::Button::new(
+                                                egui::RichText::new(tr(
+                                                    locale,
+                                                    TextKey::GalleryApplyBtn,
+                                                ))
+                                                .color(Color32::WHITE)
+                                                .strong(),
+                                            )
+                                            .fill(Color32::from_rgb(56, 130, 214));
+                                            if ui.add(apply_btn).clicked() {
+                                                (opts.on_event)(EditorEvent::ApplySkin(
+                                                    String::new(),
+                                                ));
+                                                state.status_text =
+                                                    Some(fmt_gallery_applied_status(
+                                                        locale,
+                                                        tr(locale, TextKey::DefaultSkinName),
+                                                    ));
+                                            }
+                                            if ui
+                                                .button(tr(locale, TextKey::GalleryAddCharBtn))
+                                                .clicked()
+                                            {
+                                                (opts.on_event)(EditorEvent::AddCharacterWithSkin(
+                                                    String::new(),
+                                                ));
+                                                state.status_text = Some(fmt_gallery_added_status(
+                                                    locale,
+                                                    tr(locale, TextKey::DefaultSkinName),
+                                                ));
+                                            }
+                                            if ui
+                                                .button(tr(locale, TextKey::GalleryEditBtn))
+                                                .clicked()
+                                            {
+                                                state.project = EditorProject::load_from_skin(
+                                                    &opts.skins_root,
+                                                    None,
+                                                );
+                                                state.selected_frame = 0;
+                                                state.view_mode = EditorViewMode::Editor;
+                                                state.mark_all_dirty();
+                                            }
+                                        });
+                                    }
+                                    GalleryCard::Custom { id, display } => {
+                                        ui.horizontal(|ui| {
+                                            draw_gallery_thumb(ui, state.gallery_thumbs.get(id));
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(display)
+                                                        .strong()
+                                                        .size(15.0),
+                                                );
+                                                if !display.eq_ignore_ascii_case(id) {
+                                                    ui.label(
+                                                        egui::RichText::new(id)
+                                                            .small()
+                                                            .color(Color32::from_gray(150)),
+                                                    );
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let apply_btn = egui::Button::new(
+                                                egui::RichText::new(tr(
+                                                    locale,
+                                                    TextKey::GalleryApplyBtn,
+                                                ))
+                                                .color(Color32::WHITE)
+                                                .strong(),
+                                            )
+                                            .fill(Color32::from_rgb(56, 130, 214));
+                                            if ui.add(apply_btn).clicked() {
+                                                (opts.on_event)(EditorEvent::ApplySkin(id.clone()));
+                                                state.status_text = Some(
+                                                    fmt_gallery_applied_status(locale, display),
+                                                );
+                                            }
+                                            if ui
+                                                .button(tr(locale, TextKey::GalleryAddCharBtn))
+                                                .clicked()
+                                            {
+                                                (opts.on_event)(EditorEvent::AddCharacterWithSkin(
+                                                    id.clone(),
+                                                ));
+                                                state.status_text =
+                                                    Some(fmt_gallery_added_status(locale, display));
+                                            }
+                                            if ui
+                                                .button(tr(locale, TextKey::GalleryEditBtn))
+                                                .clicked()
+                                            {
+                                                state.project = EditorProject::load_from_skin(
+                                                    &opts.skins_root,
+                                                    Some(id),
+                                                );
+                                                state.selected_frame = 0;
+                                                state.view_mode = EditorViewMode::Editor;
+                                                state.mark_all_dirty();
+                                            }
+                                            if ui
+                                                .button(tr(locale, TextKey::GalleryExportBtn))
+                                                .clicked()
+                                            {
+                                                export_skin_dialog(
+                                                    state,
+                                                    &opts.skins_root,
+                                                    id,
+                                                    locale,
+                                                );
+                                            }
+                                            let armed = state.pending_delete_id.as_deref()
+                                                == Some(id.as_str());
+                                            let del_label = if armed {
+                                                egui::RichText::new(tr(
+                                                    locale,
+                                                    TextKey::GalleryConfirmDeleteBtn,
+                                                ))
+                                                .color(Color32::from_rgb(255, 110, 110))
+                                                .strong()
+                                            } else {
+                                                egui::RichText::new(tr(
+                                                    locale,
+                                                    TextKey::GalleryDeleteBtn,
+                                                ))
+                                            };
+                                            if ui.button(del_label).clicked() {
+                                                if armed {
+                                                    match delete_skin(&opts.skins_root, id) {
+                                                        Ok(()) => {
+                                                            let deleted_id = id.clone();
+                                                            let deleted_name = display.clone();
+                                                            state.refresh_gallery(&opts.skins_root);
+                                                            state.status_text =
+                                                                Some(fmt_gallery_deleted_status(
+                                                                    locale,
+                                                                    &deleted_name,
+                                                                ));
+                                                            (opts.on_event)(
+                                                                EditorEvent::SkinDeleted(
+                                                                    deleted_id,
+                                                                ),
+                                                            );
+                                                        }
+                                                        Err(err) => {
+                                                            state.status_text =
+                                                                Some(err.to_string());
+                                                        }
+                                                    }
+                                                } else {
+                                                    state.pending_delete_id = Some(id.clone());
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                        });
+                    }
+                });
+                ui.add_space(CARD_GAP);
+            }
+
+            // Bundled sample skins not yet installed
+            let missing_samples: Vec<_> = bundled_sample_skins()
+                .iter()
+                .filter(|s| !skins.iter().any(|(id, _)| id.eq_ignore_ascii_case(s.id)))
+                .collect();
+            if !missing_samples.is_empty() {
+                ui.add_space(10.0);
+                ui.heading(tr(locale, TextKey::GallerySamplesSection));
+                ui.add_space(8.0);
+                for row in missing_samples.chunks(cols) {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(CARD_GAP, CARD_GAP);
+                        for sample in row {
+                            card_frame.show(ui, |ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(CARD_W - 24.0);
+                                    ui.set_min_height(122.0);
+                                    ui.horizontal(|ui| {
+                                        let key = format!("sample:{}", sample.id);
+                                        draw_gallery_thumb(ui, state.gallery_thumbs.get(&key));
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(sample.display_name)
+                                                    .strong()
+                                                    .size(15.0),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(tr(
+                                                    locale,
+                                                    TextKey::GallerySampleBadge,
+                                                ))
+                                                .small()
+                                                .color(Color32::from_rgb(130, 220, 150)),
+                                            );
+                                            let desc = match locale {
+                                                Locale::Ko => sample.description_ko,
+                                                Locale::En => sample.description_en,
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(desc)
+                                                    .small()
+                                                    .color(Color32::from_gray(180)),
+                                            );
+                                        });
+                                    });
+                                    ui.add_space(8.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(tr(
+                                                locale,
+                                                TextKey::GalleryInstallAndApplyBtn,
+                                            ))
+                                            .min_size(Vec2::new(ui.available_width(), 28.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        match install_bundled_sample(
+                                            &opts.skins_root,
+                                            sample.id,
+                                            ImportConflictPolicy::Overwrite,
+                                        ) {
+                                            Ok(imported) => {
+                                                state.refresh_gallery(&opts.skins_root);
+                                                state.status_text =
+                                                    Some(fmt_gallery_applied_status(
+                                                        locale,
+                                                        &imported.display_name,
+                                                    ));
+                                                (opts.on_event)(EditorEvent::ApplySkin(
+                                                    imported.id,
+                                                ));
+                                            }
+                                            Err(err) => {
+                                                state.status_text = Some(err.to_string());
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    ui.add_space(CARD_GAP);
+                }
+            }
+            ui.add_space(16.0);
         });
     });
 }

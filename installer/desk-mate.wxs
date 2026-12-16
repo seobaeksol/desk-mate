@@ -11,6 +11,8 @@
 
     <Property Id="ARPHELPLINK" Value="https://github.com/seobaeksol/desk-mate" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/seobaeksol/desk-mate" />
+    <Icon Id="AppIcon.ico" SourceFile="$(var.RepoRoot)\crates\desk-mate-app\assets\app_icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
@@ -32,11 +34,16 @@
 
     <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="6F4C8A21-3B9E-4D17-9A55-1E2B3C4D5E6F">
       <RegistryValue Root="HKCU" Key="Software\DeskMate\Installer" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.dmskin" Type="string" Value="DeskMate.SkinPackage" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DeskMate.SkinPackage" Type="string" Value="Desk Mate Skin Package" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DeskMate.SkinPackage\DefaultIcon" Type="string" Value="[INSTALLFOLDER]desk-mate.exe,0" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\DeskMate.SkinPackage\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]desk-mate.exe&quot; &quot;%1&quot;" />
       <File Id="DeskMateExe" Source="$(var.ExePath)" />
       <Shortcut Id="StartMenuShortcut"
                 Directory="AppMenuFolder"
                 Name="Desk Mate"
                 Description="Lightweight Windows desktop typing companion"
+                Icon="AppIcon.ico"
                 Target="[INSTALLFOLDER]desk-mate.exe"
                 WorkingDirectory="INSTALLFOLDER" />
       <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
@@ -49,6 +56,7 @@
       <File Id="ReadmeKo" Source="$(var.RepoRoot)\README.ko.md" />
       <File Id="LicenseFile" Source="$(var.RepoRoot)\LICENSE" />
       <File Id="SkinGuide" Source="$(var.RepoRoot)\docs\SKIN_GUIDE.md" />
+      <File Id="SkinGuideKo" Source="$(var.RepoRoot)\docs\SKIN_GUIDE.ko.md" />
     </Component>
 
     <Component Id="SkinsFolder" Directory="SkinsDir" Guid="2B3C4D5E-6F70-4812-9A34-56789ABCDEF0">

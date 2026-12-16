@@ -1,54 +1,76 @@
-# 커스텀 스킨 제작 가이드 (Custom Skin Guide)
+**English** | [한국어](SKIN_GUIDE.ko.md)
 
-Desk Mate는 세 가지 방법으로 커스텀 스킨을 추가할 수 있다.
+# Custom Skin Guide
 
-1. **ZIP에서 스킨 가져오기 (가장 간편)**: 캐릭터 우클릭 → `스킨` → **`ZIP에서 스킨 가져오기...`** (또는 트레이 우클릭 → **`ZIP에서 스킨 가져오기...`**)로 공유받은 `.zip` 파일을 고르면 자동 설치 후 즉시 적용된다. (`skin.json` + `sprites/` 구조, 단일 폴더 래핑 구조, `rest_typing.gif`/`normal_typing.gif` 같은 개별 GIF 묶음을 모두 지원한다.)
-2. **내장 스킨 에디터 사용 (권장)**: 이미지·GIF 등록, 배경 지우기, 스프라이트 자르기·정렬, 실시간 미리보기까지 앱 안에서 끝낸다.
-3. **수동 폴더 구성**: 실행 파일(`desk-mate.exe`) 옆 `skins/<스킨이름>/` 폴더에 PNG/GIF와 `skin.json`을 직접 배치한다.
+Desk Mate supports four ways to add and manage custom skins:
 
-> **샘플 스킨으로 바로 테스트하기**: [`examples/skins/`](../examples/skins/README.md)에 MIT 라이선스 오리지널 샘플 스킨([`mochi_pup.zip`](../examples/skins/mochi_pup.zip), [`pixel_frog.zip`](../examples/skins/pixel_frog.zip))이 포함되어 있다. 실행 중인 캐릭터 위로 끌어다 놓으면 즉시 설치된다.
+1. **Double-Click `.dmskin` & Drag-and-Drop (Easiest)**
+   - **Double-Click `.dmskin`**: When installed via the Windows MSI installer, double-clicking any `.dmskin` package installs and applies it immediately (launching Desk Mate if it is not already running, or forwarding silently to the running instance).
+   - **Drag-and-Drop**: Drag a `.dmskin` package, `.zip` archive, **unzipped skin folder**, or **loose image files** (`PNG`, `GIF`, `JPG`, `WebP`, `BMP`) directly onto any running character window.
+   - **Auto-Mapping & Conflict Choice**: Images whose filenames do not match `type`/`rest` naming rules are automatically mapped to `Typing` (`type`), and importing an existing skin ID prompts **Overwrite / Keep Both / Cancel**.
+2. **Visual Skin Gallery (Thumbnail Browser)**
+   - Right-click a character or the tray icon → **Open Skin Gallery...** to browse 72×72 thumbnails and apply, add, edit, export (`.dmskin`), or delete skins in one click.
+3. **Built-in GUI Skin Editor (Recommended for Creation)**
+   - Import images/GIFs, remove backgrounds automatically, slice sprite sheets, preview typing physics live, and export shareable `.dmskin` packages.
+4. **Manual Folder Layout**
+   - Place PNG/GIF files and an optional `skin.json` in `skins/<skin_name>/` next to `desk-mate.exe` (or `%APPDATA%\desk-mate\skins\` when the executable folder is read-only).
 
 ---
 
-## 1. 내장 스킨 에디터로 만들기 (권장)
+## 1. Using the Skin Gallery
 
-캐릭터 또는 트레이 아이콘을 오른쪽 클릭한 뒤 **`스킨 에디터 열기` (`Open Skin Editor`)**를 선택한다.
-
-1. **동작 선택 & 이미지 넣기**
-   - 왼쪽 목록에서 동작(`휴식`, `일반 타이핑`, `빠른 타이핑`, `백스페이스`, `엔터`, `트레이 아이콘`)을 고른다.
-   - 이미지(`PNG`, `JPG`, `WebP`, `BMP`) 또는 애니메이션 `GIF`를 창으로 끌어다 놓거나 **`이미지 / GIF 추가`** 버튼을 누른다.
-   - GIF는 자동으로 모든 프레임으로 나뉘며 권장 FPS가 초기값으로 채워진다.
-2. **배경 지우기 / 다듬기 / 자르기**
-   - **`1. 배경 지우기`**: 옵션을 조정하면 현재 프레임에 120 ms 디바운스로 즉시 반영된다.
-     - 외곽선이 살짝 끊긴 흰색·밝은 캐릭터의 안쪽이 같이 지워지면 **`선화 틈새 막기`** 값을 올린다(기본 `10 px`).
-     - 원하는 결과가 나오면 **`모든 동작에 일괄 적용`**을 눌러 전체 스킨을 한 번에 정리한다.
-   - **`2. 손으로 다듬기`**: 닫힌 작은 배경 구역은 **`클릭 구역 지우기`**로 클릭해 지우고, 세부 부위는 **`지우개`** / **`복원 브러시`**로 다듬는다.
-   - **`3. 자르기 & 정렬`**: 여러 프레임이 한 장에 모여 있으면 **`칸으로 나누기`** 또는 **`캐릭터 자동 분리`**를 사용한다. 마지막으로 **`전체 스킨 여백 자르기`**를 누르면 빈 여백이 정리되고 모든 동작의 발 위치가 맞춰진다.
-   - 실수했다면 **`되돌리기` (`Ctrl+Z`)** / **`다시 실행` (`Ctrl+Y`)** / **`원본 복구`**를 사용한다.
-3. **미리보기 & 저장**
-   - 오른쪽 미리보기 입력창에 글자를 쳐서 반응 속도와 크기를 확인한다.
-   - 상단 **`스킨 이름`**을 입력하고 **`저장 및 적용`**을 누르면 `skins/`에 원자적으로 저장되고 바탕화면 캐릭터에 즉시 반영된다.
+Bundled original sample skins (`Mochi Pup`, `Pixel Frog`) are seeded on first launch and can be browsed at any time from **Open Skin Gallery...**.
 
 <div align="center">
-  <img src="assets/showcase_bg_removal.png" width="680" alt="내장 스킨 에디터 자동 배경 제거 전후 비교" />
+  <img src="assets/showcase_skin_gallery.png" width="740" alt="Desk Mate Skin Gallery showing thumbnail cards, drag-and-drop banner, and sample skins" />
 </div>
 
-*흰색 배경 원본 일러스트를 내장 스킨 에디터의 자동 배경 제거로 분리한 실제 결과다.*
+- **Header Actions & Drop Zone**: Use **Import .dmskin / .zip**, **Import Folder**, **Create New Skin**, or drop files directly onto the dashed drop zone.
+- **My Skins Cards**: Each card displays a 72×72 thumbnail and one-click **Apply**, **Add** (spawn another character), **Edit**, **Export** (`.dmskin`), and 2-click **Delete** actions.
+- **Sample Skins**: If you delete a bundled sample, it remains available at the bottom under **Sample Skins** with a one-click **Install & Apply** button.
 
 ---
 
-## 2. 수동으로 스킨 폴더 구성하기
+## 2. Creating Skins with the Built-in Editor
 
-### 2.1 폴더 구조
+Right-click a character or the tray icon and choose **Open Skin Editor**, or click **Create New Skin** / **Edit** inside the Skin Gallery.
 
-`skins/` 폴더 아래에 원하는 이름으로 하위 폴더를 만든다. 이름이 `.`으로 시작하는 숨김 폴더는 무시한다.
+1. **Pick Action & Add Media**
+   - Select an action slot on the left (`Idle`, `Typing`, `Fast Typing`, `Backspace`, `Enter`, `Tray Icon`).
+   - Drop images (`PNG`, `JPG`, `WebP`, `BMP`) or animated `GIF`s onto the canvas, or click **Add Images / GIF**.
+   - Animated GIFs are automatically split into frames with a suggested FPS.
+2. **Remove Background / Touch Up / Slice & Align**
+   - **1. Remove Background**: Adjust options with a 120 ms debounced live preview.
+     - Raise **Seal Outline Gaps** (default `10 px`) if light/white interiors disappear through small lineart gaps.
+     - Click **Apply to Entire Skin** to process every action at once.
+   - **2. Manual Touch-Up**: Use **Magic Wand Erase** on closed background pockets, and **Eraser** / **Restore** brushes for fine cleanup.
+   - **3. Slice & Align**: Use **Split by Grid** or **Auto-Split Characters** for sprite sheets, then **Auto-Trim & Align Entire Skin** to strip dead margins and align every pose at bottom-center.
+   - Use **Undo (`Ctrl+Z`)**, **Redo (`Ctrl+Y`)**, or **Reset Frame** at any time.
+3. **Preview, Save & Share**
+   - Type in the live preview box on the right to verify spring reactions and proportions.
+   - Enter a **Skin Name** at the top and click **Save & Apply** for atomic save and instant Hot Reload to desktop characters.
+   - Click **Export .dmskin** to package the skin into a single double-clickable `.dmskin` file for sharing.
+
+<div align="center">
+  <img src="assets/showcase_bg_removal.png" width="680" alt="Skin Editor before and after automatic gap-closing background removal" />
+</div>
+
+*Actual output from the built-in Skin Editor's automatic background removal on a white-background illustration.*
+
+---
+
+## 3. Manual Skin Folder Structure
+
+### 3.1 Directory Layout
+
+Create a subfolder under `skins/` with your desired skin ID. Folders starting with `.` are ignored.
 
 ```text
 skins/
 └── my_character/
-    ├── skin.json          # (선택) 표시 이름, 배율, 자동 맞춤, 도트 옵션, FPS
-    ├── tray.png           # (선택) 시스템 트레이 아이콘 (32×32 자동 리사이즈)
-    └── sprites/           # (선택) PNG·GIF 전용 하위 폴더
+    ├── skin.json          # (Optional) display name, scale, autoFit, pixelArt, FPS
+    ├── tray.png           # (Optional) system tray icon (auto-resized to 32×32)
+    └── sprites/           # (Optional) dedicated PNG/GIF folder
         ├── type_00.png
         ├── type_01.png
         ├── fast_00.png
@@ -57,32 +79,33 @@ skins/
         └── enter_00.png
 ```
 
-> `sprites/` 하위 폴더에 `.png` 또는 `.gif` 파일이 하나 이상 있으면 `sprites/` 안의 파일을 우선 사용하고, 없으면 스킨 루트 폴더의 파일을 읽는다.
+> If `sprites/` contains at least one `.png` or `.gif`, files inside `sprites/` take precedence; otherwise Desk Mate reads media from the skin root folder.
 
-### 2.2 파일명 규칙 및 폴백
+### 3.2 Filename Rules & Fallbacks
 
-모든 파일명은 대소문자 구분 없이 다음 정규식으로 매칭한다.
+All filenames are matched case-insensitively with:
 
 ```text
 ^(type|fast|rest|back|enter)(?:[_\-]?(\d+))?\.(png|gif)$
 ```
 
-- 예: `type.png`, `type_0.png`, `type_00.png`, `type-01.png`, `type01.png`, `type.gif`, `enter.gif`
-- 같은 동작에 PNG 시퀀스와 GIF가 함께 있으면 PNG 시퀀스를 우선한다.
-- 번호가 없는 단독 파일이 먼저 오고, 숫자가 있으면 오름차순으로 재생한다.
+- Examples: `type.png`, `type_0.png`, `type_00.png`, `type-01.png`, `type01.png`, `type.gif`, `enter.gif`.
+- When importing `.dmskin`, `.zip`, or folders, common aliases (`normal_typing`, `typing`, `rest_typing`, `idle`, `stand`, `wait`, `fast_typing`, `back_typing`, `backspace`, `delete`, `enter_typing`, `return`) are automatically normalized.
+- If both PNG sequences and a GIF exist for the same mood, the PNG sequence is preferred.
+- Unnumbered files sort before numbered files, which play in ascending numerical order.
 
-| 접두사 | 동작 | 생략 시 폴백 |
+| Prefix | Action | Fallback if omitted |
 | --- | --- | --- |
-| `type` | 일반 타이핑 | `rest` 또는 로드된 임의 동작 |
-| `fast` | 빠른 타이핑 | `type` |
-| `rest` | 휴식 | `type` 첫 프레임 |
-| `back` | 백스페이스 | `type` |
-| `enter` | 엔터 | `type` |
-| `tray.png` | 트레이 아이콘 | `rest` 또는 `type` 첫 프레임으로 자동 생성 |
+| `type` | Normal Typing | `rest`, or any loaded action |
+| `fast` | Fast Typing | `type` |
+| `rest` | Idle | First frame of `type` |
+| `back` | Backspace | `type` |
+| `enter` | Enter | `type` |
+| `tray.png` | Tray Icon | Auto-generated from first `rest` or `type` frame |
 
-### 2.3 `skin.json` 옵션
+### 3.3 `skin.json` Options
 
-`skin.json`은 선택 파일이다. 일부 키를 생략하거나 파일이 없어도 기본값으로 동작한다.
+`skin.json` is optional; omitted keys fall back to sensible defaults.
 
 ```json
 {
@@ -108,12 +131,12 @@ skins/
 }
 ```
 
-| 키 | 타입 | 기본값 | 설명 |
+| Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | `string` | 폴더 이름 | 메뉴에 표시할 스킨 이름 |
-| `scale` | `number` | `1.0` | 전체 크기 배율 (`0.05` 초과) |
-| `autoFit` | `boolean` | `true` | 원본 해상도와 무관하게 창 크기에 맞게 자동 조절 |
-| `pixelArt` | `boolean` | `false` | `true`이면 Nearest-Neighbor 보간으로 도트 윤곽을 선명하게 유지 |
-| `enterHoldSec` | `number` | `1.2` | `enter` 동작 완료 후 휴식 복귀 전 최소 유지 시간(초) |
-| `moodScale` | `object` | 각 `1.0` | 동작별 개별 크기 배율 |
-| `fps` | `object` | `0` | 동작별 고정 FPS (`0` 또는 생략 시 동적/기본 속도 사용) |
+| `name` | `string` | Folder name | Display name shown in menus and the Skin Gallery |
+| `scale` | `number` | `1.0` | Overall size multiplier (`> 0.05`) |
+| `autoFit` | `boolean` | `true` | Automatically normalizes size to fit the character window |
+| `pixelArt` | `boolean` | `false` | Uses nearest-neighbor filtering to keep pixel art crisp |
+| `enterHoldSec` | `number` | `1.2` | Minimum seconds to hold the `enter` pose before returning to `rest` |
+| `moodScale` | `object` | `1.0` each | Per-action size multiplier |
+| `fps` | `object` | `0` | Fixed FPS per action (`0` or omitted = dynamic/default speed) |

@@ -7,9 +7,10 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
-    KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage,
-    HWND_MESSAGE, MSG, WM_APP, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, GetCursorPos,
+    GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+    TranslateMessage, HWND_MESSAGE, MSG, WM_APP, WM_COPYDATA, WM_LBUTTONDBLCLK, WM_RBUTTONUP,
+    WM_TIMER, WNDCLASSW,
 };
 
 use crate::to_wide;
@@ -190,6 +191,23 @@ impl Drop for MessageHost {
                 DestroyWindow(self.hwnd);
             }
         }
+    }
+}
+
+pub fn find_running_host_hwnd() -> Option<isize> {
+    let class_w = to_wide(CLASS_NAME);
+    let hwnd = unsafe {
+        FindWindowExW(
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            class_w.as_ptr(),
+            std::ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        None
+    } else {
+        Some(hwnd as isize)
     }
 }
 

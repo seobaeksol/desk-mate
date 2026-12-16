@@ -9,8 +9,8 @@ All sample skins in this folder are **100% original artwork** released under the
 
 ## Try Them in One Click
 
-1. Download `mochi_pup.zip` or `pixel_frog.zip`.
-2. Either **drag and drop the `.zip` file** straight onto a running Desk Mate character, **or** right-click a character / tray icon → **Import Skin from ZIP...**.
-3. Open **Add Character** from the menu to run the built-in Robot, Mochi Pup, and Pixel Frog side by side!
+- **Already built in**: Desk Mate seeds both sample skins automatically on first launch — right-click a character → **Open Skin Gallery...** to preview thumbnails and click **Apply** or **Add**.
+- **Manual import**: Download `mochi_pup.zip` or `pixel_frog.zip` and **drag and drop the `.zip` (or unzipped folder)** straight onto a running Desk Mate character, or right-click → **Import Skin (.dmskin / .zip)...**.
+- Open **Add Character** from the menu to run the built-in Robot, Mochi Pup, and Pixel Frog side by side!
 
-> **한국어 안내**: 이 폴더의 샘플 스킨은 모두 MIT 라이선스를 따르는 오리지널 리소스다. `.zip` 파일을 실행 중인 캐릭터 위로 끌어다 놓거나 우클릭 → **`ZIP에서 스킨 가져오기...`**로 선택하면 즉시 설치·적용된다.
+> **한국어 안내**: 이 폴더의 샘플 스킨은 모두 MIT 라이선스를 따르는 오리지널 리소스다. Desk Mate 첫 실행 시 자동으로 설치되어 우클릭 → **`스킨 보관함 열기 (미리보기)...`**에서 썸네일로 바로 적용할 수 있으며, `.zip` 파일이나 압축을 푼 폴더를 캐릭터 위로 끌어다 놓아도 즉시 설치·적용된다.
