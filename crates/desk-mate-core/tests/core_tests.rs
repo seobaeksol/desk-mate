@@ -1,7 +1,8 @@
 use desk_mate_core::{
-    arrange_all_default, find_spawn_spot, load_config, on_any_screen, save_config_atomic, tr,
-    window_dimensions, AppConfig, CharacterEngine, FrameTimingConfig, InstanceConfig, KeyKind,
-    LanguagePref, Locale, Mood, Rect, TextKey, MAX_INSTANCES,
+    arrange_all_default, find_spawn_spot, fmt_about_body, load_config, on_any_screen,
+    save_config_atomic, tr, window_dimensions, AppConfig, CharacterEngine, FrameTimingConfig,
+    InstanceConfig, KeyKind, LanguagePref, Locale, Mood, Rect, TextKey, APP_DEVELOPER, APP_EMAIL,
+    APP_GITHUB_URL, APP_VERSION, MAX_INSTANCES,
 };
 
 #[test]
@@ -146,5 +147,23 @@ fn i18n_locale_resolution_and_non_empty() {
         assert!(!tr(locale, TextKey::TipBgModeOuter).is_empty());
         assert!(!tr(locale, TextKey::EditorAutoTrimAlign).is_empty());
         assert!(!tr(locale, TextKey::TipAutoTrimAlign).is_empty());
+        assert!(!tr(locale, TextKey::CheckForUpdates).is_empty());
+        assert!(!tr(locale, TextKey::FirstRunWelcomeTitle).is_empty());
+        assert!(!tr(locale, TextKey::FirstRunWelcomeBody).is_empty());
+        assert!(!tr(locale, TextKey::FooterCheckUpdates).is_empty());
+        assert!(!tr(locale, TextKey::AboutBtnOpenGitHub).is_empty());
+        assert!(!tr(locale, TextKey::AboutBtnCopyEmail).is_empty());
+        assert!(!tr(locale, TextKey::AboutBtnCopied).is_empty());
+        assert!(!tr(locale, TextKey::AboutBtnCheckUpdates).is_empty());
+        assert!(!tr(locale, TextKey::AboutBtnClose).is_empty());
+        assert!(!tr(locale, TextKey::FooterCopyEmail).is_empty());
+        assert!(!tr(locale, TextKey::FooterEmailCopiedStatus).is_empty());
+
+        let about = fmt_about_body(locale);
+        assert!(about.contains(APP_VERSION));
+        assert!(about.contains(APP_DEVELOPER));
+        assert!(about.contains(APP_GITHUB_URL));
+        assert!(about.contains(APP_EMAIL));
     }
+    assert!(!APP_VERSION.is_empty());
 }

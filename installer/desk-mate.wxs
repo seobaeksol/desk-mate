@@ -1,6 +1,8 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Desk Mate"
-           Manufacturer="Desk Mate Contributors"
+           Manufacturer="seobaeksol"
            Version="$(var.ProductVersion)"
            UpgradeCode="8D7A4C2F-91B6-4E53-A0C1-7F6E3D2A51B9"
            Scope="perUser"
@@ -9,10 +11,40 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
+    <Property Id="ARPCONTACT" Value="seobaeksol &lt;seobaeksol@gmail.com&gt;" />
     <Property Id="ARPHELPLINK" Value="https://github.com/seobaeksol/desk-mate" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/seobaeksol/desk-mate" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/seobaeksol/desk-mate/releases/latest" />
     <Icon Id="AppIcon.ico" SourceFile="$(var.RepoRoot)\crates\desk-mate-app\assets\app_icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.RepoRoot)\installer\license.rtf" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Desk Mate now" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT"
+              Value="Desk Mate is installed! Drag the character anywhere or right-click to open the Skin Gallery.&#xD;&#xA;Developer: seobaeksol (seobaeksol@gmail.com) · https://github.com/seobaeksol/desk-mate" />
+
+    <util:CloseApplication Id="CloseDeskMate"
+                           Target="desk-mate.exe"
+                           CloseMessage="yes"
+                           RebootPrompt="no"
+                           TerminateProcess="1" />
+
+    <CustomAction Id="LaunchApplication"
+                  FileRef="DeskMateExe"
+                  ExeCommand=""
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="asyncNoWait" />
+
+    <UI>
+      <ui:WixUI Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
@@ -26,8 +58,11 @@
       <Directory Id="AppMenuFolder" Name="Desk Mate" />
     </StandardDirectory>
 
+    <StandardDirectory Id="DesktopFolder" />
+
     <Feature Id="MainFeature" Title="Desk Mate" Level="1">
       <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="DocsFiles" />
       <ComponentRef Id="SkinsFolder" />
     </Feature>
@@ -48,6 +83,17 @@
                 WorkingDirectory="INSTALLFOLDER" />
       <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
       <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="INSTALLFOLDER" Guid="7C5D9B32-4A1E-4F28-B166-2F3C4D5E6F7A">
+      <RegistryValue Root="HKCU" Key="Software\DeskMate\Installer" Name="DesktopShortcutCreated" Type="integer" Value="1" KeyPath="yes" />
+      <Shortcut Id="DesktopAppShortcut"
+                Directory="DesktopFolder"
+                Name="Desk Mate"
+                Description="Lightweight Windows desktop typing companion"
+                Icon="AppIcon.ico"
+                Target="[INSTALLFOLDER]desk-mate.exe"
+                WorkingDirectory="INSTALLFOLDER" />
     </Component>
 
     <Component Id="DocsFiles" Directory="INSTALLFOLDER" Guid="9A1B2C3D-4E5F-4678-89AB-CDEF01234567">

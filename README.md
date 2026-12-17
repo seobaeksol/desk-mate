@@ -107,8 +107,8 @@ Have your own drawing, sprite sheet, or animated GIF? Open the built-in **Skin E
 
 Download from the GitHub Releases page:
 
-- **Windows Installer (recommended)**: `desk-mate-v1.2.0-x64.msi` — Per-user install to `%LOCALAPPDATA%\Programs\Desk Mate\` with a Start Menu shortcut, `.dmskin` double-click file association, app icon, and automatic upgrades (no admin prompt required).
-- **Portable Archive**: `desk-mate-v1.2.0-win64.zip` — Extract anywhere and run `desk-mate.exe` directly.
+- **Windows Installer (recommended)**: `desk-mate-v1.3.0-x64.msi` — Guided per-user install to `%LOCALAPPDATA%\Programs\Desk Mate\` with Desktop & Start Menu shortcuts, launch-on-finish option, `.dmskin` double-click file association, app icon, and automatic upgrades (no admin prompt required).
+- **Portable Archive**: `desk-mate-v1.3.0-win64.zip` — Extract anywhere and run `desk-mate.exe` directly.
 
 > **Note**: Because this open-source release is not code-signed, Windows SmartScreen may show a warning on first run. Click **More info → Run anyway** to launch.
 
@@ -123,6 +123,9 @@ Download from the GitHub Releases page:
    - **Open Skin Editor** to build or tweak skins visually and export shareable `.dmskin` packages.
    - Adjust **Size** (5 presets: `40%`–`180%`, or hold `Ctrl + Mouse Wheel` over a character), **Idle Delay** (`0.5s` / `0.8s` / `1.5s` / `3.0s`), **Always on Top**, and **Lock Position**.
    - Switch **Language / 언어** (`System Default`, `한국어`, `English`) live.
+   - Click **Check for Updates (GitHub)...** to open the latest releases page in your browser (zero-network privacy preserved).
+
+> **Developer**: `seobaeksol` · [GitHub](https://github.com/seobaeksol/desk-mate) · `seobaeksol@gmail.com`
 
 ---
 
@@ -154,7 +157,7 @@ cargo build --release
 # Run built-in self-test
 .\target\release\desk-mate.exe --self-test
 
-# Create portable release archive (dist/desk-mate-v1.2.0-win64.zip)
+# Create portable release archive (dist/desk-mate-v1.3.0-win64.zip)
 pwsh -File scripts/package.ps1
 
 # Build Windows MSI installer (requires WiX 5 CLI)

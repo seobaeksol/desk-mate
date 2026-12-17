@@ -7,22 +7,22 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use desk_mate_core::{
-    arrange_all_default, default_config_path, default_spot, find_spawn_spot, fmt_character_label,
-    fmt_character_label_hidden, fmt_export_error, fmt_export_success, fmt_import_conflict_body,
-    fmt_import_zip_error, fmt_import_zip_success, fmt_max_instances, fmt_open_folder_error,
-    fmt_rest_option, fmt_running_characters, fmt_skin_menu, fmt_tray_tooltip, load_config,
-    on_any_screen, save_config_atomic, tr, window_dimensions, AppConfig, CharacterEngine,
-    InstanceConfig, KeyKind, LanguagePref, Locale, Rect, TextKey, MAX_INSTANCES, REST_MS_PRESETS,
-    SIZE_PRESETS,
+    arrange_all_default, default_config_path, default_spot, find_spawn_spot, fmt_about_body,
+    fmt_character_label, fmt_character_label_hidden, fmt_export_error, fmt_export_success,
+    fmt_import_conflict_body, fmt_import_zip_error, fmt_import_zip_success, fmt_max_instances,
+    fmt_open_folder_error, fmt_rest_option, fmt_running_characters, fmt_skin_menu,
+    fmt_tray_tooltip, load_config, on_any_screen, save_config_atomic, tr, window_dimensions,
+    AppConfig, CharacterEngine, InstanceConfig, KeyKind, LanguagePref, Locale, Mood, Rect, TextKey,
+    APP_EMAIL, APP_GITHUB_URL, APP_RELEASES_URL, MAX_INSTANCES, REST_MS_PRESETS, SIZE_PRESETS,
 };
 use desk_mate_platform::{
     clear_window_event_handler, detect_system_locale, enumerate_monitors, is_autostart_enabled,
-    monitor_work_area_for_point, open_path_in_explorer, primary_dpi_scale, primary_work_area,
-    set_autostart_enabled, set_window_event_handler, show_conflict_dialog, show_info_dialog,
-    show_popup_menu, show_warning_dialog, ConflictChoice, GlobalKeyHook, HostEvent, LayeredWindow,
-    MenuItem, MessageHost, SingleInstanceGuard, TrayIcon, WakeListener, WindowEventKind,
-    IPC_ADD_CHARACTER, IPC_APPLY_SKIN, IPC_IMPORT_PATH, IPC_LANG_CHANGED, IPC_SKIN_DELETED,
-    IPC_SKIN_SAVED,
+    monitor_work_area_for_point, open_path_in_explorer, open_url, primary_dpi_scale,
+    primary_work_area, set_autostart_enabled, set_window_event_handler, show_about_dialog,
+    show_conflict_dialog, show_info_dialog, show_popup_menu, show_warning_dialog,
+    AboutDialogOptions, ConflictChoice, GlobalKeyHook, HostEvent, LayeredWindow, MenuItem,
+    MessageHost, SingleInstanceGuard, TrayIcon, WakeListener, WindowEventKind, IPC_ADD_CHARACTER,
+    IPC_APPLY_SKIN, IPC_IMPORT_PATH, IPC_LANG_CHANGED, IPC_SKIN_DELETED, IPC_SKIN_SAVED,
 };
 use desk_mate_render::{render_frame_bgra, RenderParams};
 use desk_mate_skin::{
@@ -92,12 +92,14 @@ enum MenuAction {
     ArrangeAll,
     ToggleAutoStart,
     SetLanguage(LanguagePref),
+    CheckForUpdates,
     ShowAbout,
     Quit,
 }
 
 enum PostMenuTask {
     Dialog(PendingDialog),
+    About(Locale),
     ImportSkinZip { target_uid: Option<usize> },
     ImportSkinFolder { target_uid: Option<usize> },
 }
@@ -105,6 +107,21 @@ enum PostMenuTask {
 fn execute_post_menu_task(rc: &Rc<RefCell<AppState>>, task: PostMenuTask) {
     match task {
         PostMenuTask::Dialog(d) => d.show(),
+        PostMenuTask::About(locale) => {
+            let body = fmt_about_body(locale);
+            show_about_dialog(&AboutDialogOptions {
+                title: tr(locale, TextKey::AboutTitle),
+                body: &body,
+                github_url: APP_GITHUB_URL,
+                releases_url: APP_RELEASES_URL,
+                email: APP_EMAIL,
+                btn_open_github: tr(locale, TextKey::AboutBtnOpenGitHub),
+                btn_copy_email: tr(locale, TextKey::AboutBtnCopyEmail),
+                btn_copied: tr(locale, TextKey::AboutBtnCopied),
+                btn_check_updates: tr(locale, TextKey::AboutBtnCheckUpdates),
+                btn_close: tr(locale, TextKey::AboutBtnClose),
+            });
+        }
         PostMenuTask::ImportSkinZip { target_uid } => {
             let picked = rfd::FileDialog::new()
                 .add_filter("Desk Mate Skin / ZIP", &["dmskin", "zip"])
@@ -244,8 +261,20 @@ pub fn start(guard: SingleInstanceGuard, initial_import_paths: Vec<PathBuf>) {
         }
         if is_first_run {
             st.save_config();
+            let now = st.start_instant.elapsed().as_secs_f64();
+            for ch in &mut st.chars {
+                ch.engine.set_mood(Mood::Enter, true, now);
+                ch.draw();
+            }
         }
         st.update_tray();
+        if is_first_run && initial_import_paths.is_empty() {
+            st.tray.show_balloon(
+                tr(st.locale, TextKey::FirstRunWelcomeTitle),
+                tr(st.locale, TextKey::FirstRunWelcomeBody),
+                8000,
+            );
+        }
         if !initial_import_paths.is_empty() {
             st.pending_drops.push_back((None, initial_import_paths));
             st.host.post_deferred();
@@ -1180,6 +1209,12 @@ impl AppState {
         ));
         items.push(lang_menu);
         items.push(add(
+            tr(locale, TextKey::CheckForUpdates).to_string(),
+            false,
+            true,
+            MenuAction::CheckForUpdates,
+        ));
+        items.push(add(
             tr(locale, TextKey::AboutAndGuide).to_string(),
             false,
             true,
@@ -1351,6 +1386,12 @@ impl AppState {
         items.push(lang_menu);
         items.push(MenuItem::Separator);
         items.push(add(
+            tr(locale, TextKey::CheckForUpdates).to_string(),
+            false,
+            true,
+            MenuAction::CheckForUpdates,
+        ));
+        items.push(add(
             tr(locale, TextKey::AboutAndGuide).to_string(),
             false,
             true,
@@ -1485,13 +1526,11 @@ impl AppState {
                 set_autostart_enabled(next);
             }
             MenuAction::SetLanguage(pref) => self.set_language(pref),
+            MenuAction::CheckForUpdates => {
+                let _ = open_url(APP_RELEASES_URL);
+            }
             MenuAction::ShowAbout => {
-                return Some(PostMenuTask::Dialog(PendingDialog {
-                    title: tr(self.locale, TextKey::AboutTitle).to_string(),
-                    body: tr(self.locale, TextKey::AboutBody).to_string(),
-                    is_warning: false,
-                    open_after: None,
-                }));
+                return Some(PostMenuTask::About(self.locale));
             }
             MenuAction::Quit => self.quit(),
         }

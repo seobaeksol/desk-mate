@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use desk_mate_core::{
     fmt_export_package_success, fmt_gallery_added_status, fmt_gallery_applied_status,
     fmt_gallery_deleted_status, fmt_import_conflict_body, tr, CharacterEngine, KeyKind, Locale,
-    Mood, TextKey,
+    Mood, TextKey, APP_DEVELOPER, APP_EMAIL, APP_GITHUB_URL, APP_MAILTO_URL, APP_RELEASES_URL,
+    APP_VERSION,
 };
 use desk_mate_render::{render_frame_rgba, RenderParams};
 use desk_mate_skin::{
@@ -2362,6 +2363,44 @@ fn draw_gallery_view(
     opts: &EditorLaunchOptions,
     locale: Locale,
 ) {
+    egui::TopBottomPanel::bottom("gallery_footer").show(ctx, |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("Desk Mate v{APP_VERSION} · by {APP_DEVELOPER}"))
+                    .small()
+                    .color(Color32::from_gray(165)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button(tr(locale, TextKey::FooterCopyEmail))
+                    .clicked()
+                {
+                    ctx.copy_text(APP_EMAIL.to_string());
+                    state.status_text =
+                        Some(tr(locale, TextKey::FooterEmailCopiedStatus).to_string());
+                }
+                ui.hyperlink_to(egui::RichText::new(APP_EMAIL).small(), APP_MAILTO_URL);
+                ui.label(
+                    egui::RichText::new("·")
+                        .small()
+                        .color(Color32::from_gray(130)),
+                );
+                ui.hyperlink_to(
+                    egui::RichText::new(tr(locale, TextKey::FooterCheckUpdates)).small(),
+                    APP_RELEASES_URL,
+                );
+                ui.label(
+                    egui::RichText::new("·")
+                        .small()
+                        .color(Color32::from_gray(130)),
+                );
+                ui.hyperlink_to(egui::RichText::new("GitHub").small(), APP_GITHUB_URL);
+            });
+        });
+        ui.add_space(4.0);
+    });
+
     egui::CentralPanel::default().show(ctx, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(12.0);

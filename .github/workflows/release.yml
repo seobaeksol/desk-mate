@@ -12,6 +12,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -24,6 +26,8 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.0
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          wix extension add -g WixToolset.UI.wixext/5.0.0
+          wix extension add -g WixToolset.Util.wixext/5.0.0
 
       - name: Run workspace tests
         run: cargo test --workspace
@@ -40,10 +44,17 @@ jobs:
           $tag = "${{ github.ref_name }}"
           pwsh -File scripts/build-msi.ps1 -Version $tag -SkipBuild
 
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          pwsh -File scripts/extract-release-notes.ps1 -Version $tag -OutputPath dist/release-notes.md -Repo "${{ github.repository }}"
+
       - name: Upload GitHub Release assets
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: dist/release-notes.md
+          generate_release_notes: false
           files: |
             dist/desk-mate-*.zip
             dist/desk-mate-*.msi

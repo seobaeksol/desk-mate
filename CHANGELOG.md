@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-17
+
+This release upgrades the Windows MSI installer with a guided setup wizard and launch-on-finish flow, adds a native About dialog with one-click developer links and update checks, embeds Windows version metadata into `desk-mate.exe`, and publishes formatted release changelogs automatically.
+
+### Added
+- **Guided Windows MSI Installer (`WixUI_Minimal`)**: Added a setup wizard with MIT license screen (`installer/license.rtf`), Desktop shortcut, "Launch Desk Mate now" finish checkbox, and automatic termination of running `desk-mate.exe` during install or upgrade (`WixToolset.UI.wixext`, `WixToolset.Util.wixext`).
+- **Native About Dialog & Update Check**: Replaced the plain `MessageBoxW` About popup with a custom selectable Win32 dialog (`show_about_dialog`) featuring **Open GitHub**, **Copy Email** (with copied confirmation), **Check for Updates**, and **Close** buttons, plus a **Check for Updates (GitHub)...** item in the tray and character context menus (zero-network privacy preserved).
+- **Skin Gallery Footer & First-Run Welcome**: Added a version/developer/links footer with one-click email copy in the Skin Gallery, and a first-launch `Enter` celebration animation with a tray welcome notification.
+- **Windows Executable Version Metadata**: Embedded `RT_VERSION` (`VS_VERSION_INFO`) metadata (ProductName, CompanyName, FileVersion, ProductVersion, Copyright) and Common Controls v6 visual styles manifest into `desk-mate.exe` via `build.rs`.
+- **WinGet Manifest Generator**: Added `scripts/generate-winget.ps1` to generate `seobaeksol.DeskMate` WinGet package manifests (en-US / ko-KR) from the built MSI.
+- **Formatted GitHub Release Notes**: Added `scripts/extract-release-notes.ps1` and updated `.github/workflows/release.yml` so GitHub Releases automatically display structured changelog notes from `CHANGELOG.md` alongside the full compare link.
+
+### Changed
+- Updated MSI publisher metadata (`Manufacturer`, `ARPCONTACT`, `ARPURLUPDATEINFO`) and README documentation with installer features, update check instructions, and developer contact details.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

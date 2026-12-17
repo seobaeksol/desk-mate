@@ -15,7 +15,8 @@ pub mod window;
 
 pub use autostart::{is_autostart_enabled, set_autostart_enabled};
 pub use dialog::{
-    open_path_in_explorer, show_conflict_dialog, show_info_dialog, show_warning_dialog,
+    copy_text_to_clipboard, open_path_in_explorer, open_url, show_about_dialog,
+    show_conflict_dialog, show_info_dialog, show_warning_dialog, AboutDialogOptions,
     ConflictChoice,
 };
 pub use dpi::{enable_per_monitor_v2_dpi, primary_dpi_scale, window_dpi_scale};

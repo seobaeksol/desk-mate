@@ -262,6 +262,17 @@ pub enum TextKey {
     GallerySamplesSection,
     EditorExportPackage,
     TipExportPackage,
+    CheckForUpdates,
+    FirstRunWelcomeTitle,
+    FirstRunWelcomeBody,
+    FooterCheckUpdates,
+    AboutBtnOpenGitHub,
+    AboutBtnCopyEmail,
+    AboutBtnCopied,
+    AboutBtnCheckUpdates,
+    AboutBtnClose,
+    FooterCopyEmail,
+    FooterEmailCopiedStatus,
 }
 
 pub fn tr(locale: Locale, key: TextKey) -> &'static str {
@@ -732,6 +743,44 @@ pub fn tr(locale: Locale, key: TextKey) -> &'static str {
         (Locale::En, EditorExportPackage) => "Export .dmskin",
         (Locale::Ko, TipExportPackage) => "다른 사람에게 쉽게 공유할 수 있는 .dmskin 패키지로 내보냅니다. 받은 사람은 더블클릭만으로 설치할 수 있습니다.",
         (Locale::En, TipExportPackage) => "Export as a shareable .dmskin package that others can install with a single double-click.",
+        (Locale::Ko, CheckForUpdates) => "업데이트 확인 (GitHub)...",
+        (Locale::En, CheckForUpdates) => "Check for Updates (GitHub)...",
+        (Locale::Ko, FirstRunWelcomeTitle) => "Desk Mate 설치 및 실행 완료!",
+        (Locale::En, FirstRunWelcomeTitle) => "Desk Mate is ready!",
+        (Locale::Ko, FirstRunWelcomeBody) => "캐릭터를 드래그해 옮기거나 우클릭해 '스킨 보관함'을 열어보세요. 숨겨진 트레이 아이콘(^)에서도 설정할 수 있어요.",
+        (Locale::En, FirstRunWelcomeBody) => "Drag the character anywhere or right-click to open the Skin Gallery. You can also access settings from the system tray (^).",
+        (Locale::Ko, FooterCheckUpdates) => "업데이트 확인",
+        (Locale::En, FooterCheckUpdates) => "Check for Updates",
+        (Locale::Ko, AboutBtnOpenGitHub) => "GitHub 열기",
+        (Locale::En, AboutBtnOpenGitHub) => "Open GitHub",
+        (Locale::Ko, AboutBtnCopyEmail) => "이메일 복사",
+        (Locale::En, AboutBtnCopyEmail) => "Copy Email",
+        (Locale::Ko, AboutBtnCopied) => "복사됨! ✓",
+        (Locale::En, AboutBtnCopied) => "Copied! ✓",
+        (Locale::Ko, AboutBtnCheckUpdates) => "업데이트 확인",
+        (Locale::En, AboutBtnCheckUpdates) => "Check Updates",
+        (Locale::Ko, AboutBtnClose) => "닫기",
+        (Locale::En, AboutBtnClose) => "Close",
+        (Locale::Ko, FooterCopyEmail) => "복사",
+        (Locale::En, FooterCopyEmail) => "Copy",
+        (Locale::Ko, FooterEmailCopiedStatus) => "이메일 주소를 클립보드에 복사했어요: seobaeksol@gmail.com",
+        (Locale::En, FooterEmailCopiedStatus) => "Copied email to clipboard: seobaeksol@gmail.com",
+    }
+}
+
+pub fn fmt_about_body(locale: Locale) -> String {
+    let version = crate::APP_VERSION;
+    let dev = crate::APP_DEVELOPER;
+    let github = crate::APP_GITHUB_URL;
+    let email = crate::APP_EMAIL;
+    let body = tr(locale, TextKey::AboutBody);
+    match locale {
+        Locale::Ko => format!(
+            "Desk Mate v{version}\n개발자: {dev}\nGitHub: {github}\n문의: {email}\n\n{body}"
+        ),
+        Locale::En => format!(
+            "Desk Mate v{version}\nDeveloper: {dev}\nGitHub: {github}\nContact: {email}\n\n{body}"
+        ),
     }
 }
 
